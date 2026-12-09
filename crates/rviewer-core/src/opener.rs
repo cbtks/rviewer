@@ -1,6 +1,6 @@
 //! ファイルを開く処理 (xviewer の opener.py の、Markdown の HTML 化を除いた部分)。
 //!
-//! - Markdown         → (S9 で HTML にしてブラウザで開く。今は memo へ渡す)
+//! - Markdown         → HTML にしてブラウザで開く (開けなければ関連付けアプリ)
 //! - その他のテキスト → memo コマンドへ渡す
 //! - テキスト以外     → 拡張子に関連付けられたアプリで開く
 //!
@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use encoding_rs::{EUC_JP, SHIFT_JIS};
 
-use crate::osdep::{self, Os};
+use crate::osdep::{self, Env, Os};
+use crate::preview::{self, HtmlMode, RenderOptions};
 use crate::proc::{self, BackendError};
 
 const MARKDOWN_EXTS: &[&str] = &[".md", ".markdown", ".mdown", ".mkd", ".mkdn"];
@@ -363,7 +364,7 @@ pub trait Launcher {
     fn spawn(&self, cmd: &[String]) -> Result<(), BackendError>;
     /// 拡張子に関連付けられたアプリで開く (待たない)。
     fn open_associated(&self, path: &Path) -> Result<(), BackendError>;
-    /// 既定のブラウザで URL を開く。S9 の Markdown が使う。
+    /// 既定のブラウザで URL を開く。Markdown の HTML を開くのに使う。
     fn open_browser(&self, url: &str) -> Result<(), BackendError>;
 }
 
@@ -465,7 +466,7 @@ pub enum OpenedWith {
     Notepad,
     /// 拡張子に関連付けられたアプリ。
     Associated,
-    /// ブラウザ (S9 で Markdown の HTML を開くとき)。
+    /// ブラウザ (Markdown の HTML を開いたとき)。
     Browser,
 }
 
@@ -491,11 +492,11 @@ impl OpenedWith {
 pub struct OpenOptions {
     /// memo コマンドの文字列 (`memo_command`)。
     pub memo_command: String,
-    /// Markdown に行番号を付けるか (S9 で使う)。
+    /// Markdown に行番号を付けるか。
     pub markdown_line_numbers: bool,
-    /// Markdown の HTML の扱い (`safe` / `text` / `raw`。S9 で使う)。
+    /// Markdown の HTML の扱い (`safe` / `text` / `raw`。不明な値は `safe`)。
     pub markdown_html: String,
-    /// Markdown の `<base>` にするフォルダ。ローカルのファイルのときだけ (S9 で使う)。
+    /// Markdown の `<base>` にするフォルダ。ローカルのファイルのときだけ渡す (None なら `<base>` を置かない)。
     pub base_dir: Option<PathBuf>,
 }
 
@@ -533,23 +534,76 @@ pub fn send_to_memo(
     Ok(OpenedWith::Associated)
 }
 
-/// 種類に応じて開く。起動の部分と OS を指定できる版 (テスト用)。
-pub fn open_file_with(
+/// Markdown を HTML にしてキャッシュに書き、ブラウザで開く (xviewer の `open_markdown`)。
+/// 書き先は `cache_dir/html/<sha1(path)[:16]>/<stem>.html`。ブラウザで開けなければ関連付けアプリで開く。
+/// 書いた HTML のパスを返す。
+pub fn open_markdown(
     os: Os,
+    env: &Env,
+    launcher: &dyn Launcher,
+    path: &Path,
+    options: &OpenOptions,
+) -> Result<PathBuf, BackendError> {
+    let data = std::fs::read(path)
+        .map_err(|e| BackendError(format!("読めません: {}: {e}", path.display())))?;
+    let mermaid = preview::mermaid_src(os, env);
+    let render = RenderOptions {
+        mermaid_src: &mermaid,
+        line_numbers: options.markdown_line_numbers,
+        html_mode: HtmlMode::normalize(&options.markdown_html),
+        nonce: None,
+    };
+    let doc = preview::render_html(
+        &decode_text(&data),
+        &file_name_of(path),
+        options.base_dir.as_deref(),
+        &render,
+    )
+    .map_err(|e| BackendError(e.to_string()))?;
+    let out = preview::preview_file(&osdep::cache_dir(os, env), path);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| BackendError(format!("作れません: {}: {e}", dir.display())))?;
+    }
+    std::fs::write(&out, doc)
+        .map_err(|e| BackendError(format!("書けません: {}: {e}", out.display())))?;
+    if launcher
+        .open_browser(&preview::path_to_file_uri(&out))
+        .is_err()
+    {
+        launcher.open_associated(&out)?;
+    }
+    Ok(out)
+}
+
+/// 種類に応じて開く。起動の部分、OS、環境 (キャッシュとデータの場所) を指定できる版 (テスト用)。
+pub fn open_file_in(
+    os: Os,
+    env: &Env,
     launcher: &dyn Launcher,
     path: &Path,
     options: &OpenOptions,
 ) -> Result<OpenedWith, BackendError> {
     if is_markdown(&file_name_of(path)) {
-        // TODO(S9): preview で HTML にして `launcher.open_browser` で開く (失敗したら関連付けアプリ)。
-        // 戻り値は `OpenedWith::Browser`。それまでは Markdown をテキストとして memo へ渡す。
-        return send_to_memo(os, launcher, path, &options.memo_command);
+        open_markdown(os, env, launcher, path, options)?;
+        return Ok(OpenedWith::Browser);
     }
     if is_text_file(path) {
         return send_to_memo(os, launcher, path, &options.memo_command);
     }
     launcher.open_associated(path)?;
     Ok(OpenedWith::Associated)
+}
+
+/// 種類に応じて開く。起動の部分と OS を指定できる版。環境は実際のプロセスのもの。
+/// テストで Markdown を開くときは `open_file_in` を使う (実際のキャッシュに書かないため)。
+pub fn open_file_with(
+    os: Os,
+    launcher: &dyn Launcher,
+    path: &Path,
+    options: &OpenOptions,
+) -> Result<OpenedWith, BackendError> {
+    open_file_in(os, &Env::from_process(), launcher, path, options)
 }
 
 /// 種類に応じて開く (Markdown → ブラウザ、テキスト → memo、それ以外 → 関連付けアプリ)。
@@ -575,6 +629,8 @@ mod tests {
         spawned: RefCell<Vec<Vec<String>>>,
         associated: RefCell<Vec<PathBuf>>,
         browser: RefCell<Vec<String>>,
+        /// true なら `open_browser` が失敗する。
+        browser_fails: bool,
     }
 
     impl Fake {
@@ -600,6 +656,9 @@ mod tests {
         }
         fn open_browser(&self, url: &str) -> Result<(), BackendError> {
             self.browser.borrow_mut().push(url.to_owned());
+            if self.browser_fails {
+                return Err(BackendError::new("ブラウザを開けない"));
+            }
             Ok(())
         }
     }
@@ -848,17 +907,189 @@ mod tests {
         );
     }
 
-    // test_open_markdown_without_markdown_it_goes_to_memo を、S9 の前の動きに合わせたもの。
-    // S9 で Markdown をブラウザで開くようにしたら、このテストは直す。
+    /// RVIEWER_DIR を一時ディレクトリに向けた環境 (キャッシュは `<dir>/cache`、データは `<dir>/data`)。
+    fn iso_env(dir: &Path) -> Env {
+        Env::new(dir).with("RVIEWER_DIR", dir.to_str().unwrap())
+    }
+
+    /// ブラウザに渡した URL (`file://...`) の HTML を読む (Unix の file URL の形)。
+    #[cfg(unix)]
+    fn browsed_html(f: &Fake, i: usize) -> String {
+        let url = f.browser.borrow()[i].clone();
+        let p = url.strip_prefix("file://").unwrap();
+        fs::read_to_string(p).unwrap()
+    }
+
+    // test_open_markdown (S8 の markdown_goes_to_memo_until_s9 をこの動きに直したもの)
+    #[cfg(unix)]
     #[test]
-    fn markdown_goes_to_memo_until_s9() {
+    fn markdown_opens_in_browser() {
         let t = tempfile::tempdir().unwrap();
-        let p = mk(t.path(), "r.md", b"hi");
+        let env = iso_env(t.path());
+        let p = mk(t.path(), "r.md", b"hi *there*");
         let f = Fake::with_cmd("memo");
-        let how = open_file_with(LIN, &f, &p, &OpenOptions::default()).unwrap();
-        assert_eq!(how, OpenedWith::Memo("memo".to_owned()));
-        assert_eq!(f.spawned.borrow()[0][0], "memo");
+        let how = open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap();
+        assert_eq!(how, OpenedWith::Browser);
+        assert_eq!(how.status_text("r.md"), "r.md を ブラウザ で開きました");
+        // memo にも関連付けアプリにも渡さない
+        assert!(f.spawned.borrow().is_empty());
+        assert!(f.associated.borrow().is_empty());
+        assert_eq!(f.browser.borrow().len(), 1);
+        let url = f.browser.borrow()[0].clone();
+        assert!(
+            url.starts_with("file://") && url.ends_with("/r.html"),
+            "{url}"
+        );
+        // 出力先は cache/html/<16 桁>/<stem>.html
+        let out = PathBuf::from(url.strip_prefix("file://").unwrap());
+        assert!(out.starts_with(t.path().join("cache").join("html")));
+        assert_eq!(out.parent().unwrap().file_name().unwrap().len(), 16);
+        let doc = fs::read_to_string(&out).unwrap();
+        assert!(doc.contains("<em>there</em>"));
+        assert!(doc.contains("<title>r.md</title>"));
+        // base_dir が None なので <base> は無い
+        assert!(!doc.contains("<base"));
+        // 同じファイルを開き直すと同じ場所に上書きする
+        open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap();
+        assert_eq!(f.browser.borrow()[0], f.browser.borrow()[1]);
+    }
+
+    #[test]
+    fn markdown_extensions_all_go_to_browser() {
+        let t = tempfile::tempdir().unwrap();
+        let env = iso_env(t.path());
+        for name in ["a.md", "b.MARKDOWN", "c.mdown", "d.mkd", "e.mkdn"] {
+            let p = mk(t.path(), name, b"x");
+            let f = Fake::default();
+            assert_eq!(
+                open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap(),
+                OpenedWith::Browser,
+                "{name}"
+            );
+        }
+    }
+
+    // ブラウザで開けなければ関連付けアプリで開く (開くのは書いた HTML)
+    #[test]
+    fn markdown_falls_back_to_associated_app() {
+        let t = tempfile::tempdir().unwrap();
+        let env = iso_env(t.path());
+        let p = mk(t.path(), "r.md", b"hi");
+        let f = Fake {
+            browser_fails: true,
+            ..Default::default()
+        };
+        let how = open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap();
+        assert_eq!(how, OpenedWith::Browser);
+        assert_eq!(f.browser.borrow().len(), 1);
+        let assoc = f.associated.borrow().clone();
+        assert_eq!(assoc.len(), 1);
+        assert!(assoc[0].starts_with(t.path().join("cache").join("html")));
+        assert!(assoc[0].is_file());
+        assert!(f.spawned.borrow().is_empty());
+    }
+
+    #[test]
+    fn markdown_missing_file_is_error() {
+        let t = tempfile::tempdir().unwrap();
+        let env = iso_env(t.path());
+        let f = Fake::default();
+        let r = open_file_in(
+            LIN,
+            &env,
+            &f,
+            &t.path().join("nope.md"),
+            &OpenOptions::default(),
+        );
+        assert!(r.is_err());
         assert!(f.browser.borrow().is_empty());
+    }
+
+    // test_open_file_passes_md_html_raw
+    #[cfg(unix)]
+    #[test]
+    fn open_file_passes_md_html_raw() {
+        let t = tempfile::tempdir().unwrap();
+        let env = iso_env(t.path());
+        let p = mk(t.path(), "r.md", b"<b>hi</b>\n");
+        let f = Fake::default();
+        let raw = OpenOptions {
+            markdown_html: "raw".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            open_file_in(LIN, &env, &f, &p, &raw).unwrap(),
+            OpenedWith::Browser
+        );
+        let doc = browsed_html(&f, 0);
+        assert!(doc.contains("<b>hi</b>") && !doc.contains("Content-Security-Policy"));
+        // 既定 (safe) では CSP が付く
+        open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap();
+        assert!(browsed_html(&f, 1).contains("Content-Security-Policy"));
+        // text でも CSP が付き、タグは文字になる
+        let text = OpenOptions {
+            markdown_html: "text".to_owned(),
+            ..Default::default()
+        };
+        open_file_in(LIN, &env, &f, &p, &text).unwrap();
+        let doc = browsed_html(&f, 2);
+        assert!(doc.contains("Content-Security-Policy") && doc.contains("&lt;b&gt;hi"));
+        // 不明な値は safe
+        let bad = OpenOptions {
+            markdown_html: "bogus".to_owned(),
+            ..Default::default()
+        };
+        open_file_in(LIN, &env, &f, &p, &bad).unwrap();
+        assert!(browsed_html(&f, 3).contains("Content-Security-Policy"));
+    }
+
+    // 行番号、base_dir、ローカルの mermaid.min.js が HTML に届く
+    #[cfg(unix)]
+    #[test]
+    fn markdown_options_reach_html() {
+        let t = tempfile::tempdir().unwrap();
+        let env = iso_env(t.path());
+        let p = mk(
+            t.path(),
+            "r.md",
+            "# 見出し\n\n```mermaid\nA\n```\n".as_bytes(),
+        );
+        let f = Fake::default();
+        let o = OpenOptions {
+            markdown_line_numbers: true,
+            base_dir: Some(PathBuf::from("/tmp/x")),
+            ..Default::default()
+        };
+        open_file_in(LIN, &env, &f, &p, &o).unwrap();
+        let doc = browsed_html(&f, 0);
+        assert!(doc.contains("<span class=\"xv-ln\">1 </span>"));
+        assert!(doc.contains("<base href=\"file:///tmp/x/\">"));
+        assert!(doc.contains(preview::MERMAID_CDN));
+        // data/mermaid.min.js があればそれを使う
+        let m = t.path().join("data").join("mermaid.min.js");
+        fs::create_dir_all(m.parent().unwrap()).unwrap();
+        fs::write(&m, "//").unwrap();
+        let o = OpenOptions {
+            markdown_line_numbers: false,
+            ..Default::default()
+        };
+        open_file_in(LIN, &env, &f, &p, &o).unwrap();
+        let doc = browsed_html(&f, 1);
+        assert!(doc.contains(&format!("src=\"{}\"", preview::path_to_file_uri(&m))));
+        assert!(!doc.contains(preview::MERMAID_CDN) && !doc.contains("xv-ln-on"));
+    }
+
+    // Shift_JIS の Markdown も読める
+    #[cfg(unix)]
+    #[test]
+    fn markdown_decodes_non_utf8() {
+        let t = tempfile::tempdir().unwrap();
+        let env = iso_env(t.path());
+        let (sjis, _, _) = SHIFT_JIS.encode("# 日本語\n");
+        let p = mk(t.path(), "j.md", &sjis);
+        let f = Fake::default();
+        open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap();
+        assert!(browsed_html(&f, 0).contains("日本語</h1>"));
     }
 
     #[test]

@@ -6,4 +6,7 @@ pub mod config;
 pub mod gitrepo;
 pub mod opener;
 pub mod osdep;
+pub mod preview;
 pub mod proc;
+pub mod remote;
+pub mod sshconfig;

@@ -476,7 +476,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - テスト: xviewer の `tests/test_opener.py` のうち、テキスト判定、memo、関連付けアプリ、振り分けの部分を移す。
 - 完了条件: `cargo test -p rviewer-core opener::` が PASS。
 
-### S9. Markdown → HTML (rmemo の preview を流用)  [~] 実行中
+### S9. Markdown → HTML (rmemo の preview を流用)  [x] 完了
 - 担当: general-purpose
 - 依存: S8
 - 対象: `crates/rviewer-core/src/preview.rs`
@@ -496,7 +496,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - 取り消し線の `<del>`、項目内の改行、`javascript:` のリンクの描き方の違いは、xviewer との違いとして許容し、進捗ログに書く。
 - 完了条件: `cargo test -p rviewer-core preview::` が PASS。CSP、head の並び、`<meta` / `<base` の無効化、nonce の件は、xviewer と同じ判定で PASS。
 
-### S10. SSH のライブラリ版 (rmemo の remote を流用)  [~] 実行中
+### S10. SSH のライブラリ版 (rmemo の remote を流用)  [x] 完了
 - 担当: general-purpose
 - 依存: S6
 - 対象: `crates/rviewer-core/src/sshconfig.rs`、`crates/rviewer-core/src/remote/`
@@ -611,7 +611,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - 終了して起動し直したときに、大きさ、分割、最後の場所が戻る。
   - `PREFIX=<一時ディレクトリ> make install` / `make uninstall` が通る。
 
-### S15. テスト全件と Windows 向けビルド  [ ] 未着手
+### S15. テスト全件と Windows 向けビルド  [~] 実行中
 - 担当: メイン
 - 依存: S14
 - 作業: `make check`、`make test`、`make check-windows`
@@ -694,6 +694,8 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S6: View トレイト、LocalView、SshCmdView、`check_rel` / `store` / `files_dir` などを作った (xviewer の test_backends.py の 7 件と追加 4 件)。`make_view` と `LocalView::new` は Os / Env を引数に取る。git は S7 で足す (`TODO(S7)`)。S5 と S6 は並行で実行し、テスト全件 (core 61 件)、`make lint`、`make check-windows` が通った。
 - 2026-12-10 S7: gitrepo (`parse_url`、`Repo` の ls-remote / 部分 clone / fetch / ls-tree / cat-file) と GitView を作った (xviewer の test_gitrepo.py を全件と追加 4 件。git のテストは `file://` で、利用者の git の設定から切り離した)。xviewer と違い、clone に失敗したら `.part` の残骸を消す。
 - 2026-12-10 S8: opener (テキスト判定、memo コマンド、関連付けアプリ、`open_file` の振り分け) を作った (18 件)。起動は `Launcher` トレイトで差し替える。memo コマンドの分解は Python の `shlex.split` に合わせて自前で書いた (shlex クレートは使わない)。Markdown はまだ memo に渡す (`TODO(S9)`)。S7 と S8 は並行で実行し、テスト全件 (core 88 件)、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S9: rmemo の preview (comrak) を写し、U2 の 1〜7 を直した (preview 81 件、opener 24 件)。xviewer と同じ入力の 186 文書のうち 164 が完全に一致し、残りは許容した 3 点 (`<del>`、項目内の改行、`javascript:` のリンク) と、text モードで HTML に見える行が段落とつながる場合 (例: `> <!-- c -->\n> text` が xviewer は 1 段落、rviewer は 2 段落) だけ。最後の件は利用者の判断待ち (推奨: 違いとして許容)。対応の無い xviewer のテスト 3 件 (markdown-it-py が無いとき、monkeypatch) は移していない。
+- 2026-12-10 S10: rmemo の sshconfig と remote (connect / auth / hostkey / fs / testkit) を写し、rmemo の worker の代わりに、専用スレッド 1 本で同期に呼べる `remote::hub` を作った。known_hosts は 2 つを読み、専用 (0600) にだけ書く。`SshLibView` と `ssh_view()` (ProxyCommand と `RVIEWER_SSH=openssh` は `SshCmdView`、ProxyJump はライブラリ版) を足した。remote 96 件、sshconfig 23 件。暗号化した鍵のパスフレーズは尋ねず、その鍵を飛ばす (xviewer にもパスフレーズの問い合わせは無い)。testkit の SFTP 拒否は russh が時間切れまで待つ。S9 と S10 は並行で実行し、テスト全件 294 件、`make lint`、`make check-windows` が通った。
 
 ## 改訂履歴
 

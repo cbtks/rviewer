@@ -8,6 +8,7 @@
 //! GUI からは別スレッドで呼ばれる。時間のかかる処理 (ssh / git) はここで同期的に実行する。
 
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ use crate::config::{Resource, ResourceType};
 use crate::gitrepo::Repo;
 use crate::osdep::{self, Env, Os};
 use crate::proc::{self, BackendError, Failure};
+use crate::remote::hub::{self, Hub};
+use crate::remote::{self, RemoteError, RemoteLocation, RemoteOptions};
 
 /// フォルダの 1 項目。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,6 +321,155 @@ impl View for SshCmdView {
     }
 }
 
+// ---------------------------------------------------------------- ssh (ライブラリ)
+
+/// 1 回に取り寄せるファイルの大きさの上限 (リモートのファイルは全部をメモリに読んでから置く)。
+pub use crate::remote::MAX_READ_BYTES;
+
+/// SSH / SFTP (russh) でリモートを読む。接続はリソースごとに使い回し、切れたら 1 回だけ張り直す。
+/// 認証は ssh-agent、鍵、パスワードの順。パスワードと未知のホスト鍵は `Interaction` で返す
+/// (答え方は `remote::hub` を参照)。ProxyJump は扱える。ProxyCommand は扱えない (`ssh_view` が `SshCmdView` を選ぶ)。
+/// リモートの `~` はサーバーのホームに解く。
+pub struct SshLibView {
+    id: String,
+    host: String,
+    user: Option<String>,
+    port: Option<u16>,
+    root: String,
+    cache: PathBuf,
+    opts: RemoteOptions,
+    hub: Arc<Hub>,
+}
+
+impl SshLibView {
+    /// プロセスで共有する `Hub` を使う。
+    pub fn new(res: &Resource, os: Os, env: &Env) -> Self {
+        Self::with_hub(
+            res,
+            osdep::cache_dir(os, env),
+            RemoteOptions::new(os, env.clone()),
+            hub::global().clone(),
+        )
+    }
+
+    /// `Hub` とオプションを指定する (テスト用)。`cache` は `osdep::cache_dir` の値。
+    pub fn with_hub(res: &Resource, cache: PathBuf, opts: RemoteOptions, hub: Arc<Hub>) -> Self {
+        let dest = res.host.trim();
+        let (user, host) = match dest.rsplit_once('@') {
+            Some((u, h)) => (Some(u.to_owned()), h.to_owned()),
+            None => (None, dest.to_owned()),
+        };
+        let root = res.path.trim();
+        SshLibView {
+            id: res.id.clone(),
+            host,
+            user: user.filter(|u| !u.is_empty()),
+            // xviewer と同じく、数字でないポートは無いものとして config に任せる
+            port: res.port.trim().parse::<u16>().ok().filter(|p| *p != 0),
+            root: if root.is_empty() { "~" } else { root }.to_owned(),
+            cache,
+            opts,
+            hub,
+        }
+    }
+
+    fn entry(&self) -> Arc<hub::Entry> {
+        let sig = hub::signature(&self.host, self.user.as_deref(), self.port);
+        self.hub.entry(&self.id, &sig, &self.opts, None)
+    }
+
+    /// ルートからの相対パスを、サーバー上のパスにする。`~` と、相対のルートは、ホームから。
+    async fn remote_path(
+        entry: &hub::Entry,
+        loc: &RemoteLocation,
+        root: &str,
+        rel: &str,
+    ) -> Result<String, RemoteError> {
+        let base = if root == "~" {
+            entry.home(loc).await?
+        } else if let Some(rest) = root.strip_prefix("~/") {
+            join_remote(&entry.home(loc).await?, rest)
+        } else if root.starts_with('/') {
+            root.to_owned()
+        } else {
+            join_remote(&entry.home(loc).await?, root)
+        };
+        Ok(if rel.is_empty() {
+            base
+        } else {
+            join_remote(&base, rel)
+        })
+    }
+
+    fn location(&self) -> Result<RemoteLocation, BackendError> {
+        RemoteLocation::new(self.user.clone(), self.host.clone(), self.port, "")
+    }
+
+    /// 相対パス `rel` の場所について `f(entry, 場所)` を実行する。
+    fn with_path<T, F, Fut>(&self, rel: &str, f: F) -> Result<T, Failure>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<hub::Entry>, RemoteLocation) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, RemoteError>> + Send + 'static,
+    {
+        let rel = check_rel(rel)?;
+        let loc = self.location()?;
+        let root = self.root.clone();
+        let entry = self.entry();
+        self.hub.exec(&entry, move |e| {
+            let loc2 = loc.clone();
+            async move {
+                let path = Self::remote_path(&e, &loc2, &root, &rel).await?;
+                f(e, RemoteLocation { path, ..loc2 }).await
+            }
+        })
+    }
+}
+
+/// `a` と `b` を `/` でつなぐ (`a` の末尾の `/` は重ねない)。
+fn join_remote(a: &str, b: &str) -> String {
+    if a.ends_with('/') {
+        format!("{a}{b}")
+    } else {
+        format!("{a}/{b}")
+    }
+}
+
+impl View for SshLibView {
+    fn key(&self) -> String {
+        self.id.clone()
+    }
+
+    fn list_dir(&self, rel: &str) -> Result<Vec<Entry>, Failure> {
+        let list = self.with_path(rel, |e, loc| async move {
+            remote::fs::listdir(e.manager(), &loc).await
+        })?;
+        Ok(sort_entries(
+            list.into_iter()
+                .map(|r| Entry {
+                    name: r.name,
+                    is_dir: r.is_dir,
+                    special: r.special,
+                })
+                .collect(),
+        ))
+    }
+
+    fn fetch(&self, rel: &str) -> Result<PathBuf, Failure> {
+        let rel = check_rel(rel)?;
+        let data = self.with_path(&rel, |e, loc| async move {
+            remote::fs::read_bytes(e.manager(), &loc).await
+        })?;
+        let mut dest = files_dir(&self.cache, &["ssh", &self.id]);
+        dest.extend(rel_parts(&rel));
+        Ok(store(&dest, &data)?)
+    }
+
+    fn local_dir(&self, _rel: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
 // ---------------------------------------------------------------- git
 
 /// git リポジトリの 1 ブランチ。
@@ -380,10 +532,44 @@ impl View for GitView {
 
 // ---------------------------------------------------------------- 入口
 
-/// ssh のリソースの View を選ぶ。
-/// TODO(S10): `RVIEWER_SSH=openssh` または ProxyCommand 以外では `SshLibView` を返す。
+/// ssh のリソースに使う実装。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SshImpl {
+    /// ライブラリ (`SshLibView`)。
+    Lib,
+    /// `ssh` コマンド (`SshCmdView`)。
+    Cmd,
+}
+
+/// ssh のリソースの実装を選ぶ。
+/// `RVIEWER_SSH=openssh` のとき、または `~/.ssh/config` の解決結果に (接続先か ProxyJump の途中に)
+/// ProxyCommand があるときは `Cmd`、それ以外は `Lib` (ProxyJump はライブラリ版で扱う)。
+pub fn ssh_impl(res: &Resource, os: Os, env: &Env) -> SshImpl {
+    if env.get("RVIEWER_SSH").map(str::trim) == Some("openssh") || uses_proxy_command(res, os, env)
+    {
+        SshImpl::Cmd
+    } else {
+        SshImpl::Lib
+    }
+}
+
+/// ssh のリソースの View を選ぶ (`ssh_impl` の選択どおり)。
 pub fn ssh_view(res: &Resource, os: Os, env: &Env) -> Box<dyn View> {
-    Box::new(SshCmdView::new(res, osdep::cache_dir(os, env)))
+    match ssh_impl(res, os, env) {
+        SshImpl::Cmd => Box::new(SshCmdView::new(res, osdep::cache_dir(os, env))),
+        SshImpl::Lib => Box::new(SshLibView::new(res, os, env)),
+    }
+}
+
+/// 接続先の設定に ProxyCommand があるか。
+fn uses_proxy_command(res: &Resource, os: Os, env: &Env) -> bool {
+    let dest = res.host.trim();
+    let (user, host) = match dest.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, dest),
+    };
+    let port = res.port.trim().parse::<u16>().ok().filter(|p| *p != 0);
+    remote::needs_proxy_command(os, env, host, user, port)
 }
 
 /// リソースの種別に合った View を作る。`branch` は git のときだけ使う。
