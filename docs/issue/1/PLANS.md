@@ -401,7 +401,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - proc は、タイムアウト、終了コードが 0 でないとき、コマンドが無いときを確かめる。
 - 完了条件: `cargo test -p rviewer-core config::` と `cargo test -p rviewer-core proc::` が PASS。`make lint` が通る。
 
-### S5. appearance  [~] 実行中
+### S5. appearance  [x] 完了
 - 担当: general-purpose
 - 依存: S4
 - 対象: `crates/rviewer-core/src/appearance.rs`
@@ -415,7 +415,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - テスト: xviewer の `tests/test_appearance.py` の約 12 件を移す。
 - 完了条件: `cargo test -p rviewer-core appearance::` が PASS。
 
-### S6. backends (View、Local、ssh コマンド)  [ ] 未着手
+### S6. backends (View、Local、ssh コマンド)  [x] 完了
 - 担当: general-purpose
 - 依存: S4
 - 対象: `crates/rviewer-core/src/backends.rs`
@@ -439,7 +439,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - テスト: xviewer の `tests/test_backends.py` の 7 件を移す。ssh はコマンドの引数列と出力の解釈を確かめ、実機には繋がない。
 - 完了条件: `cargo test -p rviewer-core backends::` が PASS。
 
-### S7. gitrepo と GitView  [ ] 未着手
+### S7. gitrepo と GitView  [~] 実行中
 - 担当: general-purpose
 - 依存: S6
 - 対象: `crates/rviewer-core/src/gitrepo.rs`、`crates/rviewer-core/src/backends.rs`
@@ -458,7 +458,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - テスト: xviewer の `tests/test_gitrepo.py` を移す。一時ディレクトリの `file://` リポジトリを使う。
 - 完了条件: `cargo test -p rviewer-core gitrepo::` と `cargo test -p rviewer-core backends::` が PASS。
 
-### S8. opener (テキスト判定、memo、関連付けアプリ)  [ ] 未着手
+### S8. opener (テキスト判定、memo、関連付けアプリ)  [~] 実行中
 - 担当: general-purpose
 - 依存: S6
 - 対象: `crates/rviewer-core/src/opener.rs`
@@ -690,6 +690,8 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S2: 利用者が U1-U7 と R1 をすべて推奨どおりに決めた。決定に合わせて、スコープと S3〜S14、S19、リスクを直した。
 - 2026-12-10 S3: 2 crate のワークスペース、crossfont の差し替え、osdep (rmemo `161e005` から。フォントと改行と runtime_dir を削り、`RVIEWER_DIR` と `cache_dir` にした)、空のウィンドウ、Makefile、`.desktop`、アイコン、CLAUDE.md を作った。`make build` / `make test` (11 件) / `make lint` / `make check-windows` が通り、X11 で窓が出て WM_CLASS が `io.github.cbtks.Rviewer` になることを `xprop` で確かめた。`PREFIX` を一時ディレクトリにした `make install` / `make uninstall` も通った。未使用の依存は cargo が警告するので、計画と違い、クレートは使う各ステップで足すことにした (版は rmemo に合わせる)。
 - 2026-12-10 S4: proc (`run`、`spawn_detached`、`BackendError`、`Interaction`、両方をまとめる `Failure`) と config (xviewer の test_config.py の全件を移した。config 18 件、proc 12 件) を作った。osdep の `data_dir` (rmemo では設定の場所) を `config_dir` に改名し、xviewer と同じく設定 / キャッシュ / データの 3 つにした (Windows のキャッシュは `%LOCALAPPDATA%\rviewer\cache`)。xviewer との違い: `locations` の保存順がキーの順になる、`WxH` の形でない geometry は空にする。config が使う `normalize_appearance` だけを `appearance.rs` に先に置いた。
+- 2026-12-10 S5: 外観の判定と配色を作った (xviewer の test_appearance.py の全 11 件を移した)。配色は計画の「16 キー」ではなく、xviewer の実際の 17 キー。判定の入力は `SystemProbe` で差し替え、Windows の分岐も Linux 上でテストする。レジストリは `windows-sys` 0.61 で読む。
+- 2026-12-10 S6: View トレイト、LocalView、SshCmdView、`check_rel` / `store` / `files_dir` などを作った (xviewer の test_backends.py の 7 件と追加 4 件)。`make_view` と `LocalView::new` は Os / Env を引数に取る。git は S7 で足す (`TODO(S7)`)。S5 と S6 は並行で実行し、テスト全件 (core 61 件)、`make lint`、`make check-windows` が通った。
 
 ## 改訂履歴
 
