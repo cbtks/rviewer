@@ -1,0 +1,27 @@
+# コピー元: /home/chiba/git/rmemo/crates/rmemo/Cargo.toml (コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07)
+[package]
+name = "rviewer"
+description = "ローカル / SSH / git リポジトリのファイルビューア"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rviewer"
+path = "src/main.rs"
+
+[dependencies]
+rviewer-core = { path = "../rviewer-core" }
+slint = { version = "=1.19.1", features = ["unstable-winit-030"] }
+
+# Wayland の CSD タイトルを fontconfig 経由 (glyph fallback あり) で描くため。
+# slint が使う winit と feature 統合され、ab_glyph より crossfont が優先される
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita-crossfont"] }
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+
+[build-dependencies]
+slint-build = "=1.19.1"

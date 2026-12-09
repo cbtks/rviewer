@@ -1,0 +1,12 @@
+//! rviewer の GUI に依存しないロジック。Slint を使わない。
+
+pub mod appearance;
+pub mod backends;
+pub mod config;
+pub mod gitrepo;
+pub mod opener;
+pub mod osdep;
+pub mod preview;
+pub mod proc;
+pub mod remote;
+pub mod sshconfig;
