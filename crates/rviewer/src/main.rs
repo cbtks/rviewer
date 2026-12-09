@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// コピー元: /home/chiba/git/rmemo/crates/rmemo/src/main.rs (コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07)。窓を出すだけに削った。
 
 // S4 以降で使う。それまでは依存だけ宣言しておく。
 use rviewer_core as _;

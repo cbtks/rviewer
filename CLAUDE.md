@@ -2,7 +2,7 @@
 
 rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を Rust と Slint で作り直したもの。ローカルのフォルダ、SSH 先、git リポジトリのファイルを閲覧する。Ubuntu (Wayland) と Windows 11 で動く。利用者向けの説明は `README.md`。設計の経緯と進捗は `docs/issue/1/PLANS.md`。
 
-現在は土台の段階 (issue #1 の S3)。「crate の構成」のうち「予定」と書いたモジュールはまだ無い。S18 (ドキュメント) で、実装に合わせてこのファイルを直す。
+現在は issue #1 の途中。UI に依存しない `rviewer-core` はできていて、UI (`model` と `rviewer` の画面) はこれから作る (S11〜S14)。「予定」と書いたものはまだ無い。
 
 ## コマンド
 
@@ -22,9 +22,9 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 - 設定の場所は `~/.config/rviewer` (Windows は `%APPDATA%\rviewer`)。テストでも手動の確認でも、実際のものに触れない。xviewer の `~/.config/xviewer` にも触れない。
 - テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、設定はその直下、キャッシュはその下の `cache`、データはその下の `data` になる (xviewer の `XVIEWER_DIR` と同じ)。実際の設定を読み書きするテストを書かない。
 - 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。
-- SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は rmemo から写す testkit (同じプロセスで動くループバックの SSH / SFTP サーバー。予定) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
+- SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は `remote::testkit` (rmemo から写した、同じプロセスで動くループバックの SSH / SFTP サーバー。feature `testkit`) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
-- 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_SSH` (SSH の実装の選択。予定。S10 で決める)。
+- 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)。
 
 ## 流儀
 
@@ -43,15 +43,15 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 xviewer の「守ること」を Rust に置き換えたもの。
 
 - **`rviewer-core` は Slint に依存しない。** 画面なしで単体テストするため。Slint を使うのは `rviewer` だけ。
-- **View のパスは「リソースのルートからの相対パス」で、`/` 区切り、ルートは `""`。** 受け取ったら正規化し、`..` は拒否する (予定: `backends::check_rel`)。
+- **View のパスは「リソースのルートからの相対パス」で、`/` 区切り、ルートは `""`。** 受け取ったら `backends::check_rel` で正規化し、`..` は拒否する。リモートの名前は `\` や `:` を含みうるので、Windows ではキャッシュのパスを作る前に拒否する (キャッシュの外に書かせない)。
 - **ssh / git / ファイル取得は UI スレッドで行わない。** 別スレッドに出し、結果は `slint::invoke_from_event_loop` で UI に戻す。UI のオブジェクトを別スレッドから触らない。表示を切り替えたら世代を進め、古い結果は捨てる。
 - **利用者の操作が要る失敗 (パスワード、未知のホスト鍵) は、専用のエラーで返す。** UI が尋ねてから同じ処理をやり直す。それ以外の失敗は日本語のメッセージを持つエラーにする。
-- **外部コマンドに端末で入力させない。** ssh は `BatchMode=yes`、git は `GIT_TERMINAL_PROMPT=0`。Windows ではコンソール窓を出さないよう `CREATE_NO_WINDOW` を付ける (予定: `proc` モジュール)。
+- **外部コマンドに端末で入力させない。** ssh は `BatchMode=yes`、git は `GIT_TERMINAL_PROMPT=0`。Windows ではコンソール窓を出さないよう `CREATE_NO_WINDOW` を付ける (`proc::run`)。
 - **ホスト鍵は rviewer 専用の `known_hosts` (設定ディレクトリ) にだけ書く。** `~/.ssh/known_hosts` は書き換えない。パスワードはメモリ上にだけ持ち、保存しない。
 - git は作業ツリーを作らない。キャッシュに `--bare --filter=blob:none` の clone を置く。git は `git` コマンドを `std::process::Command` で呼ぶ。
 - **Markdown の HTML で実行してよい script は、rviewer が head に置く nonce 付きのもの (mermaid.js と初期化) だけ。** CSP の `script-src` は nonce で絞る。body の後に script を置かない。CSP と `<meta` / `<base` の置き換えを外すのは設定が `raw` のときだけ。
 - リモートのファイルはキャッシュに元の名前で取り寄せてから開く。閲覧用で、書き戻しはしない。
-- 色は `appearance` の配色の表から引き、直接書かない (予定)。
+- 色は `appearance::palette()` の配色の表から引き、直接書かない。
 
 ## crate の構成
 
@@ -62,14 +62,14 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | モジュール | 内容 | 状態 |
 |---|---|---|
 | `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env` | あり (rmemo から写した) |
-| `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない) | 予定 (S4) |
-| `config` | `config.json` の読み書き | 予定 (S4) |
-| `appearance` | 外観 (system / light / dark) の判定と配色 | 予定 (S5) |
-| `backends` | View (Local、ssh コマンド、SFTP)、パスの検査 | 予定 (S6, S10) |
-| `gitrepo` | git のキャッシュと GitView | 予定 (S7) |
-| `opener` | テキストの判定、memo、関連付けアプリで開く | 予定 (S8) |
-| `preview` | Markdown から HTML を作る (comrak) | 予定 (S9) |
-| `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP、testkit | 予定 (S10) |
+| `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
+| `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ) | あり |
+| `appearance` | 外観 (system / light / dark) の判定と配色 (17 キー)。判定の入力は `SystemProbe` で差し替える | あり |
+| `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ | あり |
+| `gitrepo` | URL の判定、`Repo` (ls-remote、bare の部分 clone、fetch、ls-tree、cat-file) | あり |
+| `opener` | テキストの判定、memo、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
+| `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
+| `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、同期に呼ぶための `remote::hub`、testkit | あり (rmemo から写した。`hub` は rviewer で作った) |
 | `model` | UI の状態機械 | 予定 (S11) |
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
@@ -99,4 +99,8 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。`runtime_dir` を削った。`Env::get` を公開した |
 | `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 窓を出すだけに削った |
 
-以降のステップで写すもの (予定): `preview` (S9)、`sshconfig` / `remote` / testkit (S10)。写したら、この表に足す。
+| `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス) |
+| `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
+| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った |
+
+コピーしたコードを足したら、この表に足す。rmemo の `remote::is_dead` は russh-sftp のエラーの文言に頼っているので、russh / russh-sftp を上げるときは確かめる。

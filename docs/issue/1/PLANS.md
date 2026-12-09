@@ -326,6 +326,9 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - rmemo と共有する crate への切り出し (U6)。rmemo のリポジトリを変える必要があり、この issue の範囲を超えるため。
 - ProxyCommand のライブラリ版での扱い。rmemo も対応しておらず、ssh コマンド版に回せば使えるため。
 - ウィンドウの位置の保存 (U4)。Wayland で位置を扱えないため。
+- 改行を含むリモートのファイル名が `ssh` コマンド版で 2 つに分かれる件 (S17 の指摘)。xviewer と同じ動きで、`ssh` コマンド版は ProxyCommand のホストでしか使わないため。
+- git と `ssh` コマンド版の取得にサイズの上限が無く、メモリに読む件 (S17 の指摘)。xviewer と同じ動きのため。
+- rmemo から写した `remote::fs::read_bytes` / `MAX_READ_BYTES` / `RemoteError::TooLarge` が使われなくなった件。rmemo のテストとの対応を保つために残した。
 
 ## ステップ
 
@@ -696,6 +699,9 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S8: opener (テキスト判定、memo コマンド、関連付けアプリ、`open_file` の振り分け) を作った (18 件)。起動は `Launcher` トレイトで差し替える。memo コマンドの分解は Python の `shlex.split` に合わせて自前で書いた (shlex クレートは使わない)。Markdown はまだ memo に渡す (`TODO(S9)`)。S7 と S8 は並行で実行し、テスト全件 (core 88 件)、`make lint`、`make check-windows` が通った。
 - 2026-12-10 S9: rmemo の preview (comrak) を写し、U2 の 1〜7 を直した (preview 81 件、opener 24 件)。xviewer と同じ入力の 186 文書のうち 164 が完全に一致し、残りは許容した 3 点 (`<del>`、項目内の改行、`javascript:` のリンク) と、text モードで HTML に見える行が段落とつながる場合 (例: `> <!-- c -->\n> text` が xviewer は 1 段落、rviewer は 2 段落) だけ。最後の件は利用者の判断待ち (推奨: 違いとして許容)。対応の無い xviewer のテスト 3 件 (markdown-it-py が無いとき、monkeypatch) は移していない。
 - 2026-12-10 S10: rmemo の sshconfig と remote (connect / auth / hostkey / fs / testkit) を写し、rmemo の worker の代わりに、専用スレッド 1 本で同期に呼べる `remote::hub` を作った。known_hosts は 2 つを読み、専用 (0600) にだけ書く。`SshLibView` と `ssh_view()` (ProxyCommand と `RVIEWER_SSH=openssh` は `SshCmdView`、ProxyJump はライブラリ版) を足した。remote 96 件、sshconfig 23 件。暗号化した鍵のパスフレーズは尋ねず、その鍵を飛ばす (xviewer にもパスフレーズの問い合わせは無い)。testkit の SFTP 拒否は russh が時間切れまで待つ。S9 と S10 は並行で実行し、テスト全件 294 件、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S15 (PR 1 の分): テスト全件、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S17 (PR 1 の分): `/code-review` (high、`main` との差分) の指摘 9 件のうち 7 件を直した (Windows でリモートの名前がキャッシュの外を指す件、同じリソースへの SSH の操作が重なると問い合わせを失う件、読めないリモートのフォルダが空に見える件、一時ファイルの衝突、SshLibView の 20 MB の上限、英語のエラー、配色のコメント)。テスト全件 304 件、`make lint`、`make check-windows` が通った。採らなかった 2 件 (改行を含むリモートのファイル名が `ssh` コマンド版で分かれる、git と `ssh` コマンド版の取得にサイズの上限が無い) は xviewer と同じ動きなので非スコープに足した。`proc::run` の失敗は xviewer と違い「<コマンド> が失敗しました (終了コード N): <stderr>」の前置きが付く。
+- 2026-12-10 S18 (PR 1 の分): CLAUDE.md を今の実装に合わせた (モジュールの表、守ること、環境変数、rmemo からコピーしたコードの表)。rviewer crate の rmemo 由来のファイルに、コピー元の先頭のコメントを足した。
 
 ## 改訂履歴
 
