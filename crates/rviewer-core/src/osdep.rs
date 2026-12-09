@@ -4,7 +4,7 @@
 // 名前と環境変数を RVIEWER に変え、二重起動用の runtime_dir を削った。
 // 設定の場所は Linux では `~/.config/rviewer` (xviewer と同じ作り)。
 
-//! OS ごとの違い (設定とキャッシュの場所、URL を開く)。
+//! OS ごとの違い (設定・キャッシュ・データの場所、URL を開く)。
 //!
 //! OS と環境変数は引数で受け取れるので、どの OS でも両方の分岐をテストできる。
 //! 実環境を使う薄い関数は `*_here` / `Env::from_process` / `Os::current`。
@@ -74,7 +74,7 @@ impl Env {
 /// 設定の保存先 (config.json など)。`RVIEWER_DIR` が最優先。作成はしない。
 /// 次に Windows は `%APPDATA%\rviewer` (無ければ `~/AppData/Roaming/rviewer`)、
 /// それ以外は `${XDG_CONFIG_HOME:-~/.config}/rviewer`。
-pub fn data_dir(os: Os, env: &Env) -> PathBuf {
+pub fn config_dir(os: Os, env: &Env) -> PathBuf {
     if let Some(d) = env.get("RVIEWER_DIR") {
         return PathBuf::from(d);
     }
@@ -98,7 +98,7 @@ pub fn data_dir(os: Os, env: &Env) -> PathBuf {
 
 /// キャッシュ (git の clone、取り寄せたファイル) の置き場所。作成はしない。
 /// `RVIEWER_DIR` があるときはその下の `cache` (テストや手動の確認を隔離するため)。
-/// 無ければ Windows は `%LOCALAPPDATA%\rviewer`、それ以外は `${XDG_CACHE_HOME:-~/.cache}/rviewer`。
+/// 無ければ Windows は `%LOCALAPPDATA%\rviewer\cache`、それ以外は `${XDG_CACHE_HOME:-~/.cache}/rviewer`。
 pub fn cache_dir(os: Os, env: &Env) -> PathBuf {
     if let Some(d) = env.get("RVIEWER_DIR") {
         return PathBuf::from(d).join("cache");
@@ -109,12 +109,37 @@ pub fn cache_dir(os: Os, env: &Env) -> PathBuf {
                 Some(l) => PathBuf::from(l),
                 None => env.home.join("AppData").join("Local"),
             };
-            base.join("rviewer")
+            base.join("rviewer").join("cache")
         }
         Os::Linux => {
             let base = match env.get("XDG_CACHE_HOME") {
                 Some(d) => PathBuf::from(d),
                 None => env.home.join(".cache"),
+            };
+            base.join("rviewer")
+        }
+    }
+}
+
+/// 利用者が置くデータ (mermaid.min.js など) の場所。作成はしない。キャッシュと違い、消えてよいものではない。
+/// `RVIEWER_DIR` があるときはその下の `data`。
+/// 無ければ Windows は `%LOCALAPPDATA%\rviewer`、それ以外は `${XDG_DATA_HOME:-~/.local/share}/rviewer`。
+pub fn data_dir(os: Os, env: &Env) -> PathBuf {
+    if let Some(d) = env.get("RVIEWER_DIR") {
+        return PathBuf::from(d).join("data");
+    }
+    match os {
+        Os::Windows => {
+            let base = match env.get("LOCALAPPDATA") {
+                Some(l) => PathBuf::from(l),
+                None => env.home.join("AppData").join("Local"),
+            };
+            base.join("rviewer")
+        }
+        Os::Linux => {
+            let base = match env.get("XDG_DATA_HOME") {
+                Some(d) => PathBuf::from(d),
+                None => env.home.join(".local").join("share"),
             };
             base.join("rviewer")
         }
@@ -141,6 +166,11 @@ pub fn ssh_auth_sock(env: &Env) -> Option<PathBuf> {
 }
 
 /// 実環境の設定の保存先。
+pub fn config_dir_here() -> PathBuf {
+    config_dir(Os::current(), &Env::from_process())
+}
+
+/// 実環境のデータの置き場所。
 pub fn data_dir_here() -> PathBuf {
     data_dir(Os::current(), &Env::from_process())
 }
@@ -183,48 +213,48 @@ mod tests {
     }
 
     #[test]
-    fn data_dir_rviewer_dir_wins() {
+    fn config_dir_rviewer_dir_wins() {
         let env = home(Path::new("/t"))
             .with("RVIEWER_DIR", "/t/m")
             .with("APPDATA", "/t/ap");
-        assert_eq!(data_dir(WIN, &env), Path::new("/t/m"));
-        assert_eq!(data_dir(LIN, &env), Path::new("/t/m"));
+        assert_eq!(config_dir(WIN, &env), Path::new("/t/m"));
+        assert_eq!(config_dir(LIN, &env), Path::new("/t/m"));
         assert_eq!(cache_dir(WIN, &env), Path::new("/t/m/cache"));
         assert_eq!(cache_dir(LIN, &env), Path::new("/t/m/cache"));
     }
 
     #[test]
-    fn data_dir_windows() {
+    fn config_dir_windows() {
         let env = home(Path::new("/h")).with("APPDATA", "/t");
-        assert_eq!(data_dir(WIN, &env), Path::new("/t/rviewer"));
+        assert_eq!(config_dir(WIN, &env), Path::new("/t/rviewer"));
         assert_eq!(
-            data_dir(WIN, &home(Path::new("/h"))),
+            config_dir(WIN, &home(Path::new("/h"))),
             Path::new("/h/AppData/Roaming/rviewer")
         );
     }
 
     #[test]
-    fn data_dir_linux() {
+    fn config_dir_linux() {
         let env = home(Path::new("/h")).with("APPDATA", "ignored");
-        assert_eq!(data_dir(LIN, &env), Path::new("/h/.config/rviewer"));
+        assert_eq!(config_dir(LIN, &env), Path::new("/h/.config/rviewer"));
         let env = home(Path::new("/h")).with("XDG_CONFIG_HOME", "/x");
-        assert_eq!(data_dir(LIN, &env), Path::new("/x/rviewer"));
+        assert_eq!(config_dir(LIN, &env), Path::new("/x/rviewer"));
     }
 
     #[test]
-    fn data_dir_does_not_create() {
+    fn config_dir_does_not_create() {
         let t = tempfile::tempdir().unwrap();
-        let d = data_dir(LIN, &home(t.path()));
+        let d = config_dir(LIN, &home(t.path()));
         assert!(!d.exists());
     }
 
     #[test]
     fn cache_dir_per_os() {
         let env = home(Path::new("/h")).with("LOCALAPPDATA", "/t");
-        assert_eq!(cache_dir(WIN, &env), Path::new("/t/rviewer"));
+        assert_eq!(cache_dir(WIN, &env), Path::new("/t/rviewer/cache"));
         assert_eq!(
             cache_dir(WIN, &home(Path::new("/h"))),
-            Path::new("/h/AppData/Local/rviewer")
+            Path::new("/h/AppData/Local/rviewer/cache")
         );
         assert_eq!(
             cache_dir(LIN, &home(Path::new("/h"))),
@@ -232,6 +262,21 @@ mod tests {
         );
         let env = home(Path::new("/h")).with("XDG_CACHE_HOME", "/c");
         assert_eq!(cache_dir(LIN, &env), Path::new("/c/rviewer"));
+    }
+
+    #[test]
+    fn data_dir_per_os() {
+        let env = home(Path::new("/t")).with("RVIEWER_DIR", "/t/m");
+        assert_eq!(data_dir(LIN, &env), Path::new("/t/m/data"));
+        assert_eq!(data_dir(WIN, &env), Path::new("/t/m/data"));
+        let env = home(Path::new("/h")).with("LOCALAPPDATA", "/t");
+        assert_eq!(data_dir(WIN, &env), Path::new("/t/rviewer"));
+        assert_eq!(
+            data_dir(LIN, &home(Path::new("/h"))),
+            Path::new("/h/.local/share/rviewer")
+        );
+        let env = home(Path::new("/h")).with("XDG_DATA_HOME", "/x");
+        assert_eq!(data_dir(LIN, &env), Path::new("/x/rviewer"));
     }
 
     #[test]
@@ -250,6 +295,9 @@ mod tests {
     #[test]
     fn empty_env_values_are_ignored() {
         let env = Env::new("/h").with("RVIEWER_DIR", "").with("APPDATA", "");
-        assert_eq!(data_dir(WIN, &env), Path::new("/h/AppData/Roaming/rviewer"));
+        assert_eq!(
+            config_dir(WIN, &env),
+            Path::new("/h/AppData/Roaming/rviewer")
+        );
     }
 }

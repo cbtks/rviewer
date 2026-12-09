@@ -20,7 +20,7 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 ## 実際のデータに触れない
 
 - 設定の場所は `~/.config/rviewer` (Windows は `%APPDATA%\rviewer`)。テストでも手動の確認でも、実際のものに触れない。xviewer の `~/.config/xviewer` にも触れない。
-- テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、キャッシュはその下の `cache` になる。実際の設定を読み書きするテストを書かない。
+- テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、設定はその直下、キャッシュはその下の `cache`、データはその下の `data` になる (xviewer の `XVIEWER_DIR` と同じ)。実際の設定を読み書きするテストを書かない。
 - 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。
 - SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は rmemo から写す testkit (同じプロセスで動くループバックの SSH / SFTP サーバー。予定) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
@@ -33,7 +33,7 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 - push と PR の作成の前には、利用者の承認を得る。
 - 画面の文言、エラー メッセージ、コメント、ドキュメントは日本語。
 - ロジックは GUI に依存しない `rviewer-core` に置き、画面なしでテストする。`rviewer` は、状態を Slint に映して、入力を `rviewer-core` に渡す層にする。
-- OS ごとの値 (設定とキャッシュの場所) は `rviewer-core::osdep` に集める。`Os` と `Env` を引数に取る形にして、どちらの OS の動きも Linux 上でテストする。
+- OS ごとの値 (設定、キャッシュ、データの場所) は `rviewer-core::osdep` に集める。`Os` と `Env` を引数に取る形にして、どちらの OS の動きも Linux 上でテストする。
 - 動きの OS 差は作らない。両方の OS で同じにする。
 - Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (予定。S13)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
 - ウィンドウの app_id は `io.github.cbtks.Rviewer`。`slint::set_xdg_app_id` で付け、`data/io.github.cbtks.Rviewer.desktop` の `StartupWMClass` と揃える。変えるときは両方を揃える。
@@ -61,7 +61,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 
 | モジュール | 内容 | 状態 |
 |---|---|---|
-| `osdep` | OS ごとの違い (設定とキャッシュの場所、`~/.ssh`、URL を開く)。`Os` / `Env` | あり (rmemo から写した) |
+| `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env` | あり (rmemo から写した) |
 | `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない) | 予定 (S4) |
 | `config` | `config.json` の読み書き | 予定 (S4) |
 | `appearance` | 外観 (system / light / dark) の判定と配色 | 予定 (S5) |
@@ -96,7 +96,7 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `third_party/crossfont/` | `third_party/crossfont/` | なし (ディレクトリごと) |
 | `Cargo.toml` の `[patch.crates-io]` | `Cargo.toml` | `[profile.dev] debug = 0` を足した |
 | `Makefile` | `Makefile` | 名前の置き換え。`build` / `check-windows` とアイコンの導入を足した |
-| `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer`、`cache_dir` にした。`runtime_dir` を削った。`Env::get` を公開した |
+| `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。`runtime_dir` を削った。`Env::get` を公開した |
 | `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 窓を出すだけに削った |
 
 以降のステップで写すもの (予定): `preview` (S9)、`sshconfig` / `remote` / testkit (S10)。写したら、この表に足す。

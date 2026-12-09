@@ -1,3 +1,6 @@
 //! rviewer の GUI に依存しないロジック。Slint を使わない。
 
+pub mod appearance;
+pub mod config;
 pub mod osdep;
+pub mod proc;

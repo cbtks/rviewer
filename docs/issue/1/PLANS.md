@@ -379,7 +379,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - CI は非スコープなので作らない。
 - 完了条件: `make build`、`make test`、`make lint`、`make check-windows` がすべて通る。`RVIEWER_DIR=$(mktemp -d) make run` で空のウィンドウが出る (メインが目で見て確かめる)。
 
-### S4. proc と config  [~] 実行中
+### S4. proc と config  [x] 完了
 - 担当: general-purpose
 - 依存: S3
 - 対象: `crates/rviewer-core/src/proc.rs`、`crates/rviewer-core/src/config.rs`
@@ -401,7 +401,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - proc は、タイムアウト、終了コードが 0 でないとき、コマンドが無いときを確かめる。
 - 完了条件: `cargo test -p rviewer-core config::` と `cargo test -p rviewer-core proc::` が PASS。`make lint` が通る。
 
-### S5. appearance  [ ] 未着手
+### S5. appearance  [~] 実行中
 - 担当: general-purpose
 - 依存: S4
 - 対象: `crates/rviewer-core/src/appearance.rs`
@@ -689,6 +689,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S2: 利用者の指示で、Slint / SSH の実装は rmemo を参照することにした。scratchpad で Slint の試作 (画面なしのテスト 9 件が PASS、Wayland と X11 で実ウィンドウを確認、Windows 向けのクロス ビルドが通った)、rmemo の preview と xviewer の出力の比較 (30 件で行番号が一致)、rmemo の remote の調査 (テスト 141 件が PASS) を行い、結果を「方式」に書いた。U1-U7 と R1 の決定待ち。
 - 2026-12-10 S2: 利用者が U1-U7 と R1 をすべて推奨どおりに決めた。決定に合わせて、スコープと S3〜S14、S19、リスクを直した。
 - 2026-12-10 S3: 2 crate のワークスペース、crossfont の差し替え、osdep (rmemo `161e005` から。フォントと改行と runtime_dir を削り、`RVIEWER_DIR` と `cache_dir` にした)、空のウィンドウ、Makefile、`.desktop`、アイコン、CLAUDE.md を作った。`make build` / `make test` (11 件) / `make lint` / `make check-windows` が通り、X11 で窓が出て WM_CLASS が `io.github.cbtks.Rviewer` になることを `xprop` で確かめた。`PREFIX` を一時ディレクトリにした `make install` / `make uninstall` も通った。未使用の依存は cargo が警告するので、計画と違い、クレートは使う各ステップで足すことにした (版は rmemo に合わせる)。
+- 2026-12-10 S4: proc (`run`、`spawn_detached`、`BackendError`、`Interaction`、両方をまとめる `Failure`) と config (xviewer の test_config.py の全件を移した。config 18 件、proc 12 件) を作った。osdep の `data_dir` (rmemo では設定の場所) を `config_dir` に改名し、xviewer と同じく設定 / キャッシュ / データの 3 つにした (Windows のキャッシュは `%LOCALAPPDATA%\rviewer\cache`)。xviewer との違い: `locations` の保存順がキーの順になる、`WxH` の形でない geometry は空にする。config が使う `normalize_appearance` だけを `appearance.rs` に先に置いた。
 
 ## 改訂履歴
 
