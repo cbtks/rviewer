@@ -194,8 +194,8 @@ fn shlex_split(s: &str) -> Option<Vec<String>> {
 }
 
 fn parse_match(value: &str) -> Result<Vec<MatchCond>, SshConfigError> {
-    let mut tokens =
-        shlex_split(value).ok_or_else(|| read_err(format!("Unparsable host {value}")))?;
+    let mut tokens = shlex_split(value)
+        .ok_or_else(|| read_err(format!("Match の指定を解析できません: {value}")))?;
     tokens.reverse();
     let mut conds = Vec::new();
     while let Some(t) = tokens.pop() {
@@ -213,7 +213,7 @@ fn parse_match(value: &str) -> Result<Vec<MatchCond>, SshConfigError> {
         }
         let param = tokens
             .pop()
-            .ok_or_else(|| read_err(format!("Missing parameter to Match '{kind}' keyword")))?;
+            .ok_or_else(|| read_err(format!("Match の '{kind}' に値がありません")))?;
         conds.push(MatchCond {
             kind,
             param: Some(param),
@@ -228,7 +228,7 @@ fn parse_match(value: &str) -> Result<Vec<MatchCond>, SshConfigError> {
             .collect();
         if ok.len() != conds.len() {
             return Err(read_err(
-                "Match does not allow 'all' mixed with anything but 'canonical'",
+                "Match の 'all' は 'canonical' 以外と同時に指定できません",
             ));
         }
         let all = ok.iter().position(|k| *k == "all");
@@ -236,7 +236,9 @@ fn parse_match(value: &str) -> Result<Vec<MatchCond>, SshConfigError> {
         if let (Some(a), Some(c)) = (all, canon)
             && c > a
         {
-            return Err(read_err("Match does not allow 'all' before 'canonical'"));
+            return Err(read_err(
+                "Match の 'all' は 'canonical' より前に指定できません",
+            ));
         }
     }
     Ok(conds)
@@ -257,13 +259,13 @@ impl SshConfig {
                 continue;
             }
             let Some((key, value)) = split_setting(line) else {
-                return Err(read_err(format!("Unparsable line {line}")));
+                return Err(read_err(format!("解析できない行です: {line}")));
             };
             if key == "host" || key == "match" {
                 blocks.push(std::mem::take(&mut cur));
                 if key == "host" {
                     cur.hosts = shlex_split(value)
-                        .ok_or_else(|| read_err(format!("Unparsable host {value}")))?;
+                        .ok_or_else(|| read_err(format!("Host の指定を解析できません: {value}")))?;
                 } else {
                     cur.matches = parse_match(value)?;
                 }
@@ -312,7 +314,7 @@ impl SshConfig {
         }
         let bytes = std::fs::read(&path).map_err(|e| read_err(e.to_string()))?;
         let text = String::from_utf8(bytes)
-            .map_err(|e| read_err(format!("invalid UTF-8: {}", e.utf8_error())))?;
+            .map_err(|e| read_err(format!("UTF-8 として読めません: {}", e.utf8_error())))?;
         SshConfig::parse_for(&text, os)
     }
 
@@ -810,7 +812,7 @@ mod tests {
         let err = SshConfig::load(Os::Linux, &e).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "~/.ssh/config を読めません: Unparsable line User"
+            "~/.ssh/config を読めません: 解析できない行です: User"
         );
         std::fs::write(dir.path().join(".ssh/config"), [0xff, 0xfe]).unwrap();
         let err = SshConfig::load(Os::Linux, &e).unwrap_err();

@@ -193,6 +193,10 @@ pub struct Entry {
     sig: String,
     /// サーバーのホーム (`~` の解決用)。接続ごとの値だが、接続先が同じなら変わらないので覚える。
     home: Mutex<Option<String>>,
+    /// `exec` の「問い合わせを消す → 実行 → 問い合わせを読む」を 1 つずつにする鎖。
+    /// `PromptState::pending` は入れ物で共有なので、重なると別の操作の問い合わせを消したり取ったりする。
+    /// 同じ接続の操作は `RemoteManager::call` が元々順番にするので、待ちは増えない。
+    op: Mutex<()>,
 }
 
 impl Entry {
@@ -289,6 +293,7 @@ impl Hub {
             state,
             sig: sig.to_owned(),
             home: Mutex::new(None),
+            op: Mutex::new(()),
         });
         if let Some(old) = inner.entries.insert(res_id.to_owned(), e.clone()) {
             self.close_detached(old);
@@ -308,6 +313,8 @@ impl Hub {
         F: FnOnce(Arc<Entry>) -> Fut,
         Fut: Future<Output = Result<T, RemoteError>> + Send + 'static,
     {
+        // 他のスレッドの同じリソースの操作が終わるまで待つ (問い合わせの取り違えを防ぐ)。
+        let _op = lock(&entry.op);
         entry.state.begin();
         match self.run(f(entry.clone()))? {
             Ok(v) => Ok(v),

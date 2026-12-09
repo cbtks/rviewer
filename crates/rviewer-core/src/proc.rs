@@ -141,7 +141,7 @@ fn drain(mut r: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
 ///
 /// `env` が `Some` なら、その環境変数だけを子に渡す (親の環境は引き継がない)。`None` なら引き継ぐ。
 /// `timeout` を過ぎたら子を kill して `BackendError`。終了コードが 0 でなければ、
-/// 標準エラーの内容 (空なら「終了コード N」) の `BackendError`。
+/// `<コマンド名> が失敗しました (終了コード N): <標準エラー>` の `BackendError` (標準エラーが空なら前置きだけ)。
 pub fn run<S: AsRef<OsStr>>(
     args: &[S],
     env: Option<&HashMap<String, String>>,
@@ -185,14 +185,20 @@ pub fn run<S: AsRef<OsStr>>(
     let stdout = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
     if !status.success() {
+        // 例: `git が失敗しました (終了コード 128): fatal: ...`。stderr が空なら前置きだけ。
+        let base = std::path::Path::new(&name)
+            .file_name()
+            .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
+        let how = match status.code() {
+            Some(c) => format!("終了コード {c}"),
+            None => "シグナルで終了".to_owned(),
+        };
+        let head = format!("{base} が失敗しました ({how})");
         let msg = String::from_utf8_lossy(&stderr).trim().to_owned();
         return Err(BackendError(if msg.is_empty() {
-            match status.code() {
-                Some(c) => format!("終了コード {c}"),
-                None => "終了コード (シグナルで終了)".to_owned(),
-            }
+            head
         } else {
-            msg
+            format!("{head}: {msg}")
         }));
     }
     Ok(stdout)
@@ -268,14 +274,14 @@ mod tests {
     #[test]
     fn run_nonzero_uses_stderr() {
         let e = run(&sh("echo boom >&2; exit 3"), None, TIMEOUT).unwrap_err();
-        assert_eq!(e.0, "boom");
+        assert_eq!(e.0, "sh が失敗しました (終了コード 3): boom");
     }
 
     #[cfg(unix)]
     #[test]
     fn run_nonzero_without_stderr_uses_exit_code() {
         let e = run(&sh("exit 3"), None, TIMEOUT).unwrap_err();
-        assert_eq!(e.0, "終了コード 3");
+        assert_eq!(e.0, "sh が失敗しました (終了コード 3)");
     }
 
     #[cfg(unix)]

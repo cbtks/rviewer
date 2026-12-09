@@ -26,7 +26,7 @@ const GSETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
 /// 色 (0xRRGGBB)。
 pub type Rgb = u32;
 
-/// 配色の表 (16 キー)。
+/// 配色の表 (17 キー)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     /// 本文 (ツリー、一覧、プレビューなど) の背景。

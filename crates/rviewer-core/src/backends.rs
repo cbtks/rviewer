@@ -9,7 +9,8 @@
 
 use std::fs;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use sha1::{Digest, Sha1};
@@ -79,21 +80,36 @@ pub fn check_rel(rel: &str) -> Result<String, BackendError> {
     Ok(parts.join("/"))
 }
 
-/// `data` を `dest` に書く。`.part` に書いてから置き換える。
-pub fn store(dest: &Path, data: &[u8]) -> Result<PathBuf, BackendError> {
+/// `dest` と同じフォルダに、一意な名前の一時ファイルを作る (同じファイルを同時に取り寄せても衝突しない)。
+/// フォルダが無ければ作る。
+pub fn temp_for(dest: &Path) -> Result<tempfile::NamedTempFile, BackendError> {
     let err = |e: std::io::Error| BackendError(format!("{}: {e}", dest.display()));
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(err)?;
-    }
-    let mut name = dest.file_name().unwrap_or_default().to_os_string();
-    name.push(".part");
-    let tmp = dest.with_file_name(name);
-    fs::write(&tmp, data).map_err(err)?;
-    fs::rename(&tmp, dest).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        err(e)
-    })?;
+    let parent = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent).map_err(err)?;
+    tempfile::Builder::new()
+        .prefix(".rviewer-")
+        .suffix(".part")
+        .tempfile_in(parent)
+        .map_err(err)
+}
+
+/// 書き終えた一時ファイルを `dest` に置き換える。失敗したら一時ファイルは消える。
+pub fn persist_to(tmp: tempfile::NamedTempFile, dest: &Path) -> Result<PathBuf, BackendError> {
+    tmp.persist(dest)
+        .map_err(|e| BackendError(format!("{}: {}", dest.display(), e.error)))?;
     Ok(dest.to_path_buf())
+}
+
+/// `data` を `dest` に書く。同じフォルダの一意な一時ファイルに書いてから置き換える。
+pub fn store(dest: &Path, data: &[u8]) -> Result<PathBuf, BackendError> {
+    let mut tmp = temp_for(dest)?;
+    tmp.write_all(data)
+        .and_then(|()| tmp.flush())
+        .map_err(|e| BackendError(format!("{}: {e}", dest.display())))?;
+    persist_to(tmp, dest)
 }
 
 /// 取り寄せたファイルを置くフォルダ。`cache` は `osdep::cache_dir` の値で、
@@ -106,6 +122,63 @@ pub fn files_dir(cache: &Path, keys: &[&str]) -> PathBuf {
 
 fn rel_parts(rel: &str) -> impl Iterator<Item = &str> {
     rel.split('/').filter(|p| !p.is_empty())
+}
+
+/// Windows のファイル名として使えない、または別の意味を持つ要素か。
+/// `\` と `:` は区切りやドライブ、`<>"|?*` と制御文字は使えない文字、末尾の `.` と空白は Windows が
+/// 黙って削る (別の名前と同じになる)、`CON` `NUL` などは予約名 (拡張子が付いても同じ)。
+fn windows_unsafe_part(p: &str) -> bool {
+    if p.chars()
+        .any(|c| c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
+    {
+        return true;
+    }
+    if p.ends_with(['.', ' ']) {
+        return true;
+    }
+    let stem = p.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|pre| {
+        stem.strip_prefix(pre).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{B9}"
+                    | "\u{B2}"
+                    | "\u{B3}"
+            )
+        })
+    })
+}
+
+/// リモートのファイルの取り寄せ先 (`base` の下の `rel`) を作る。3 つの View (ssh コマンド、SFTP、git) が使う。
+/// `rel` はリモートのパスなので、Linux では正当な `\` や `:` を含みうる。`os` が Windows のときは、
+/// そのままでは `base` の外を指しうる (`..\..\x`、`C:\...`) 要素と、予約名などを拒否する。
+/// 最後に、作ったパスが `base` の下の通常の要素だけでできていることを確かめる。
+pub fn cache_path(base: &Path, os: Os, rel: &str) -> Result<PathBuf, BackendError> {
+    let rel = check_rel(rel)?;
+    let bad = || BackendError(format!("不正なパスです: {rel}"));
+    if os == Os::Windows && rel_parts(&rel).any(windows_unsafe_part) {
+        return Err(bad());
+    }
+    let mut dest = base.to_path_buf();
+    dest.extend(rel_parts(&rel));
+    let inside = dest.strip_prefix(base).is_ok_and(|r| {
+        r.components().next().is_some() && r.components().all(|c| matches!(c, Component::Normal(_)))
+    });
+    if !inside {
+        return Err(bad());
+    }
+    Ok(dest)
 }
 
 // ---------------------------------------------------------------- ローカル
@@ -227,23 +300,25 @@ pub struct SshCmdView {
     host: String,
     port: String,
     root: String,
+    os: Os,
     cache: PathBuf,
     runner: Runner,
 }
 
 impl SshCmdView {
     /// `cache` は `osdep::cache_dir` の値。
-    pub fn new(res: &Resource, cache: PathBuf) -> Self {
-        Self::with_runner(res, cache, default_runner())
+    pub fn new(res: &Resource, os: Os, cache: PathBuf) -> Self {
+        Self::with_runner(res, os, cache, default_runner())
     }
 
-    pub fn with_runner(res: &Resource, cache: PathBuf, runner: Runner) -> Self {
+    pub fn with_runner(res: &Resource, os: Os, cache: PathBuf, runner: Runner) -> Self {
         let root = res.path.trim();
         SshCmdView {
             id: res.id.clone(),
             host: res.host.trim().to_owned(),
             port: res.port.trim().to_owned(),
             root: if root.is_empty() { "~" } else { root }.to_owned(),
+            os,
             cache,
             runner,
         }
@@ -302,17 +377,17 @@ impl View for SshCmdView {
     fn list_dir(&self, rel: &str) -> Result<Vec<Entry>, Failure> {
         let q = remote_quote(&self.remote(rel)?);
         // -p: フォルダに / を付ける。-L: シンボリックリンクは指す先で判断する。
-        let remote = format!("cd -- {q} || exit 1; LC_ALL=C ls -1ApL 2>/dev/null; exit 0");
+        // cd と ls の失敗 (終了コードと stderr) はそのまま返し、読めないフォルダを空として見せない。
+        let remote = format!("cd -- {q} || exit 1; LC_ALL=C ls -1ApL");
         let out = (self.runner)(&self.ssh_cmd(&remote))?;
         Ok(parse_listing(&out))
     }
 
     fn fetch(&self, rel: &str) -> Result<PathBuf, Failure> {
         let rel = check_rel(rel)?;
+        let dest = cache_path(&files_dir(&self.cache, &["ssh", &self.id]), self.os, &rel)?;
         let remote = format!("cat -- {}", remote_quote(&self.remote(&rel)?));
         let data = (self.runner)(&self.ssh_cmd(&remote))?;
-        let mut dest = files_dir(&self.cache, &["ssh", &self.id]);
-        dest.extend(rel_parts(&rel));
         Ok(store(&dest, &data)?)
     }
 
@@ -322,9 +397,6 @@ impl View for SshCmdView {
 }
 
 // ---------------------------------------------------------------- ssh (ライブラリ)
-
-/// 1 回に取り寄せるファイルの大きさの上限 (リモートのファイルは全部をメモリに読んでから置く)。
-pub use crate::remote::MAX_READ_BYTES;
 
 /// SSH / SFTP (russh) でリモートを読む。接続はリソースごとに使い回し、切れたら 1 回だけ張り直す。
 /// 認証は ssh-agent、鍵、パスワードの順。パスワードと未知のホスト鍵は `Interaction` で返す
@@ -457,12 +529,18 @@ impl View for SshLibView {
 
     fn fetch(&self, rel: &str) -> Result<PathBuf, Failure> {
         let rel = check_rel(rel)?;
-        let data = self.with_path(&rel, |e, loc| async move {
-            remote::fs::read_bytes(e.manager(), &loc).await
+        let dest = cache_path(
+            &files_dir(&self.cache, &["ssh", &self.id]),
+            self.opts.os,
+            &rel,
+        )?;
+        // 上限なしで、SFTP から一時ファイルへ順に書き、終わったら置き換える (全部をメモリに読まない)。
+        let tmp = temp_for(&dest)?;
+        let tmp_path = tmp.path().to_path_buf();
+        self.with_path(&rel, move |e, loc| async move {
+            remote::fs::download(e.manager(), &loc, &tmp_path).await
         })?;
-        let mut dest = files_dir(&self.cache, &["ssh", &self.id]);
-        dest.extend(rel_parts(&rel));
-        Ok(store(&dest, &data)?)
+        Ok(persist_to(tmp, &dest)?)
     }
 
     fn local_dir(&self, _rel: &str) -> Option<PathBuf> {
@@ -476,15 +554,17 @@ impl View for SshLibView {
 pub struct GitView {
     repo: Repo,
     branch: String,
+    os: Os,
     cache: PathBuf,
 }
 
 impl GitView {
     /// `cache` は `osdep::cache_dir` の値。
-    pub fn new(url: &str, branch: &str, cache: PathBuf) -> Self {
+    pub fn new(url: &str, branch: &str, os: Os, cache: PathBuf) -> Self {
         GitView {
             repo: Repo::new(url, &cache),
             branch: branch.to_owned(),
+            os,
             cache,
         }
     }
@@ -519,9 +599,9 @@ impl View for GitView {
 
     fn fetch(&self, rel: &str) -> Result<PathBuf, Failure> {
         let rel = check_rel(rel)?;
+        let base = files_dir(&self.cache, &["git", &self.repo.url, &self.branch]);
+        let dest = cache_path(&base, self.os, &rel)?;
         let data = self.repo.cat_file(&self.branch, &rel)?;
-        let mut dest = files_dir(&self.cache, &["git", &self.repo.url, &self.branch]);
-        dest.extend(rel_parts(&rel));
         Ok(store(&dest, &data)?)
     }
 
@@ -556,7 +636,7 @@ pub fn ssh_impl(res: &Resource, os: Os, env: &Env) -> SshImpl {
 /// ssh のリソースの View を選ぶ (`ssh_impl` の選択どおり)。
 pub fn ssh_view(res: &Resource, os: Os, env: &Env) -> Box<dyn View> {
     match ssh_impl(res, os, env) {
-        SshImpl::Cmd => Box::new(SshCmdView::new(res, osdep::cache_dir(os, env))),
+        SshImpl::Cmd => Box::new(SshCmdView::new(res, os, osdep::cache_dir(os, env))),
         SshImpl::Lib => Box::new(SshLibView::new(res, os, env)),
     }
 }
@@ -585,6 +665,7 @@ pub fn make_view(
         ResourceType::Git => Ok(Box::new(GitView::new(
             &res.url,
             branch,
+            os,
             osdep::cache_dir(os, env),
         ))),
     }
@@ -615,7 +696,7 @@ mod tests {
     }
 
     fn ssh_view_with(r: &Resource, cache: &Path, runner: Runner) -> SshCmdView {
-        SshCmdView::with_runner(r, cache.to_path_buf(), runner)
+        SshCmdView::with_runner(r, Os::Linux, cache.to_path_buf(), runner)
     }
 
     fn names(v: &[Entry]) -> Vec<(&str, bool)> {
@@ -654,7 +735,11 @@ mod tests {
     #[test]
     fn test_ssh_command() {
         let tmp = tempfile::tempdir().unwrap();
-        let v = SshCmdView::new(&ssh_res("me@host", "2222", "~/work dir"), tmp.path().into());
+        let v = SshCmdView::new(
+            &ssh_res("me@host", "2222", "~/work dir"),
+            Os::Linux,
+            tmp.path().into(),
+        );
         let cmd = v.ssh_cmd("true");
         assert_eq!(
             cmd,
@@ -675,10 +760,10 @@ mod tests {
             remote_quote(&v.remote("x/y z").unwrap()),
             "\"$HOME\"/'work dir/x/y z'"
         );
-        let v = SshCmdView::new(&ssh_res("h", "", ""), tmp.path().into());
+        let v = SshCmdView::new(&ssh_res("h", "", ""), Os::Linux, tmp.path().into());
         assert!(!v.ssh_cmd("true").contains(&"-p".to_owned()));
         assert_eq!(remote_quote(&v.remote("").unwrap()), "\"$HOME\"");
-        let v = SshCmdView::new(&ssh_res("h", "", "/"), tmp.path().into());
+        let v = SshCmdView::new(&ssh_res("h", "", "/"), Os::Linux, tmp.path().into());
         assert_eq!(remote_quote(&v.remote("etc").unwrap()), "/etc");
     }
 
@@ -710,10 +795,61 @@ mod tests {
         );
         v.list_dir("a b").unwrap();
         let last = seen.lock().unwrap()[0].last().unwrap().clone();
+        assert_eq!(last, "cd -- '/x/a b' || exit 1; LC_ALL=C ls -1ApL");
+    }
+
+    #[test]
+    fn test_ssh_list_failure_is_an_error() {
+        // ls (や cd) の失敗は、空のフォルダではなくエラーになる。
+        let tmp = tempfile::tempdir().unwrap();
+        let runner: Runner =
+            Arc::new(|_| Err(BackendError("ls: cannot open: Permission denied".into())));
+        let v = ssh_view_with(&ssh_res("h", "", "/x"), tmp.path(), runner);
+        let Err(Failure::Backend(e)) = v.list_dir("") else {
+            panic!("エラーでなければならない");
+        };
+        assert!(e.0.contains("Permission denied"), "{e}");
+    }
+
+    /// 組み立てたリモートのコマンドを、ローカルの sh で実行する。
+    #[cfg(unix)]
+    fn local_sh_runner() -> Runner {
+        Arc::new(|args| {
+            let cmd = args.last().unwrap().clone();
+            proc::run(&["sh", "-c", &cmd], None, proc::TIMEOUT)
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_ssh_list_with_real_sh() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("r");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("a.txt"), "x").unwrap();
+        std::os::unix::fs::symlink("nowhere", root.join("broken")).unwrap();
+        let res = ssh_res("h", "", &root.to_string_lossy());
+        let v = ssh_view_with(&res, tmp.path(), local_sh_runner());
         assert_eq!(
-            last,
-            "cd -- '/x/a b' || exit 1; LC_ALL=C ls -1ApL 2>/dev/null; exit 0"
+            names(&v.list_dir("").unwrap()),
+            [("sub", true), ("a.txt", false), ("broken", false)]
         );
+        // 無いフォルダ
+        assert!(matches!(v.list_dir("nope"), Err(Failure::Backend(_))));
+        // 入れるが読めないフォルダ (root は読めてしまうので確かめない)
+        let locked = root.join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o100)).unwrap();
+        let readable = fs::read_dir(&locked).is_ok();
+        let r = v.list_dir("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        if !readable {
+            let Err(Failure::Backend(e)) = r else {
+                panic!("読めないフォルダは空でなくエラー: {r:?}");
+            };
+            assert!(!e.0.is_empty());
+        }
     }
 
     #[test]
@@ -747,6 +883,119 @@ mod tests {
             seen.lock().unwrap()[0].last().unwrap(),
             "cat -- '/x/d/a\\b.txt'"
         );
+    }
+
+    #[test]
+    fn test_cache_path_windows_rejections() {
+        let base = Path::new("/c/files/0123456789abcdef");
+        for bad in [
+            "..\\..\\x",
+            "d/..\\x",
+            "C:\\x",
+            "C:x",
+            "a:b",
+            "a\\b",
+            "a<b",
+            "a|b",
+            "a?b",
+            "a*b",
+            "a\"b",
+            "x.",
+            "x ",
+            "d/x./y",
+            "CON",
+            "con.txt",
+            "d/NUL",
+            "nul .txt",
+            "COM1",
+            "lpt9.log",
+            "COM\u{B9}",
+            "CONIN$",
+            "a\u{1}b",
+            "...",
+        ] {
+            assert!(cache_path(base, Os::Windows, bad).is_err(), "{bad:?}");
+        }
+        // Linux では `\` や `:` や予約名はただの文字 (ファイル名として正当)
+        for ok in ["a\\b", "C:x", "CON", "d/NUL", "x."] {
+            let p = cache_path(base, Os::Linux, ok).unwrap();
+            assert!(p.starts_with(base), "{ok}");
+        }
+        // Windows でも普通の名前は通り、`..` と空は拒否
+        assert_eq!(
+            cache_path(base, Os::Windows, "/d//f.txt").unwrap(),
+            base.join("d").join("f.txt")
+        );
+        assert!(cache_path(base, Os::Windows, "CONSOLE.txt").is_ok());
+        assert!(cache_path(base, Os::Windows, "COM10").is_ok());
+        for bad in ["../x", "a/../../x", ""] {
+            assert!(cache_path(base, Os::Linux, bad).is_err(), "{bad:?}");
+        }
+        let e = cache_path(base, Os::Windows, "a\\b").unwrap_err();
+        assert_eq!(e.0, "不正なパスです: a\\b");
+    }
+
+    #[test]
+    fn test_ssh_cmd_and_git_views_reject_windows_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seen = Arc::default();
+        let v = SshCmdView::with_runner(
+            &ssh_res("h", "", "/x"),
+            Os::Windows,
+            tmp.path().to_path_buf(),
+            fake(b"x", Arc::clone(&seen)),
+        );
+        for bad in ["..\\..\\x", "C:\\x", "d/CON"] {
+            let Err(Failure::Backend(e)) = v.fetch(bad) else {
+                panic!("{bad}");
+            };
+            assert!(e.0.starts_with("不正なパスです"), "{e}");
+        }
+        // リモートへ取りに行かず、キャッシュにも何も作らない
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(!tmp.path().join("files").exists());
+        let g = GitView::new(
+            "https://example.com/o/r.git",
+            "main",
+            Os::Windows,
+            tmp.path().to_path_buf(),
+        );
+        for bad in ["..\\..\\x", "C:\\x", "d/NUL"] {
+            let Err(Failure::Backend(e)) = g.fetch(bad) else {
+                panic!("{bad}");
+            };
+            assert!(e.0.starts_with("不正なパスです"), "{e}");
+        }
+        assert!(!tmp.path().join("files").exists());
+    }
+
+    #[test]
+    fn test_store_concurrent_same_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("d").join("same.bin");
+        let hs: Vec<_> = (0..8u8)
+            .map(|i| {
+                let dest = dest.clone();
+                std::thread::spawn(move || {
+                    let data = vec![i; 256 * 1024];
+                    for _ in 0..20 {
+                        store(&dest, &data).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        // どれか 1 つの全体で、混ざっていない。一時ファイルは残らない。
+        let got = fs::read(&dest).unwrap();
+        assert_eq!(got.len(), 256 * 1024);
+        assert!(got.iter().all(|b| *b == got[0]));
+        let left: Vec<_> = fs::read_dir(dest.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["same.bin"]);
     }
 
     #[test]

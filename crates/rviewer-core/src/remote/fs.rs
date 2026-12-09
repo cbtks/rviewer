@@ -4,7 +4,8 @@
 //! リモートのファイルの一覧と読み取り。すべて [`RemoteManager::call`] の上で動く
 //! (切断のときの張り直し、応答の時間切れ、エラーの対応はそちら)。失敗は [`RemoteError`]。
 
-use std::io;
+use std::io::{self, Write};
+use std::path::Path;
 
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::FileAttributes;
@@ -199,4 +200,54 @@ pub async fn read_bytes(mgr: &RemoteManager, loc: &RemoteLocation) -> Result<Vec
     mgr.ctx
         .log(&format!("読み込み: {} {} バイト", loc.host, data.len()));
     Ok(data)
+}
+
+/// ファイルの中身を、大きさの上限なしで、ローカルの `dest` へ順に書く (全部をメモリに読まない)。
+/// `dest` は作り直す (途中で接続が切れて張り直したときも、最初から書き直す)。
+/// ディレクトリは開けない。書いたバイト数を返す。
+pub async fn download(
+    mgr: &RemoteManager,
+    loc: &RemoteLocation,
+    dest: &Path,
+) -> Result<u64, RemoteError> {
+    let total = mgr
+        .call(loc, "read", |c| {
+            let path = loc.path.clone();
+            let dest = dest.to_path_buf();
+            async move {
+                let st = c.sftp.metadata(path.clone()).await?;
+                if is_dir_mode(st.permissions) {
+                    return Err(
+                        RemoteError::Other(format!("ディレクトリは開けません: {path}")).into(),
+                    );
+                }
+                if is_special_mode(st.permissions) {
+                    return Err(
+                        RemoteError::Other(format!("開けない種類のファイルです: {path}")).into(),
+                    );
+                }
+                let local_err = |e: io::Error| {
+                    CallError::Remote(RemoteError::Other(format!("{}: {e}", dest.display())))
+                };
+                let mut f = c.sftp.open(path.clone()).await?;
+                let mut out = std::fs::File::create(&dest).map_err(local_err)?;
+                let mut buf = vec![0u8; 64 * 1024];
+                let mut total = 0u64;
+                loop {
+                    let n = f.read(&mut buf).await.map_err(|e| io_err(e, &path))?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n]).map_err(local_err)?;
+                    total += n as u64;
+                }
+                out.flush().map_err(local_err)?;
+                let _ = f.close().await;
+                Ok(total)
+            }
+        })
+        .await?;
+    mgr.ctx
+        .log(&format!("読み込み: {} {} バイト", loc.host, total));
+    Ok(total)
 }

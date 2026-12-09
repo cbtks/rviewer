@@ -154,6 +154,63 @@ fn special_entries_and_fetch_refused() {
     assert!(matches!(v.fetch("pipe"), Err(Failure::Backend(_))));
 }
 
+/// 20 MB (`read_bytes` の上限) を超えるファイルも取り寄せられ、中身が正しい。一時ファイルは残らない。
+#[test]
+fn fetch_has_no_size_limit() {
+    let t = T::new();
+    let size = MAX_READ_BYTES as usize + 3 * 1024 * 1024 + 7;
+    let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    lfs::write(t.work().join("big.bin"), &data).unwrap();
+    let v = t.view();
+    let p = v.fetch("big.bin").unwrap();
+    assert_eq!(lfs::metadata(&p).unwrap().len(), size as u64);
+    assert!(lfs::read(&p).unwrap() == data);
+    let left: Vec<_> = lfs::read_dir(p.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["big.bin"]);
+}
+
+/// 同じファイルを同時に取り寄せても、両方成功し、中身は壊れない。
+#[test]
+fn concurrent_fetch_of_the_same_file() {
+    let t = Arc::new(T::new());
+    let data: Vec<u8> = (0..300_000).map(|i| (i % 253) as u8).collect();
+    lfs::write(t.work().join("same.bin"), &data).unwrap();
+    let v = Arc::new(t.view());
+    let hs: Vec<_> = (0..6)
+        .map(|_| {
+            let v = v.clone();
+            std::thread::spawn(move || v.fetch("same.bin").unwrap())
+        })
+        .collect();
+    let paths: Vec<_> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+    assert!(paths.iter().all(|p| *p == paths[0]));
+    assert!(lfs::read(&paths[0]).unwrap() == data);
+    assert_eq!(
+        lfs::read_dir(paths[0].parent().unwrap()).unwrap().count(),
+        1
+    );
+}
+
+/// Windows では、`\` や `:` を含むリモートのファイル名は、接続する前に拒否する (キャッシュの外を指しうる)。
+#[test]
+fn windows_rejects_names_that_could_escape_the_cache() {
+    let t = T::new();
+    let mut opts = t.opts();
+    opts.os = Os::Windows;
+    let v = SshLibView::with_hub(&t.res, t.cache.path().to_path_buf(), opts, t.hub.clone());
+    for bad in ["..\\..\\x", "C:\\x", "d/CON", "a:b"] {
+        let Err(Failure::Backend(e)) = v.fetch(bad) else {
+            panic!("{bad}");
+        };
+        assert!(e.0.starts_with("不正なパスです"), "{e}");
+    }
+    assert_eq!(t.env.knobs().lock().unwrap().connections, 0);
+    assert!(!t.cache.path().join("files").exists());
+}
+
 #[test]
 fn path_rules() {
     let t = T::new();
@@ -396,6 +453,72 @@ fn password_flow_retry_and_forget() {
         panic!()
     };
     assert_eq!(i, Interaction::NeedPassword { retry: false });
+}
+
+/// 同じリソースへの操作が重なっても、パスワードの問い合わせは取り違えられず、全員に返る。
+#[test]
+fn concurrent_calls_each_get_the_password_interaction() {
+    let t = Arc::new(T::password_only());
+    let v = Arc::new(t.view());
+    for _ in 0..3 {
+        let hs: Vec<_> = (0..8)
+            .map(|_| {
+                let v = v.clone();
+                std::thread::spawn(move || v.list_dir(""))
+            })
+            .collect();
+        for h in hs {
+            let Err(Failure::Interaction(i)) = h.join().unwrap() else {
+                panic!("問い合わせが失われた");
+            };
+            assert_eq!(i, Interaction::NeedPassword { retry: false });
+        }
+    }
+    // パスワードを渡せば、重なった操作がすべて成功する
+    t.hub.set_password(&t.res.id, PASSWORD);
+    let hs: Vec<_> = (0..8)
+        .map(|_| {
+            let v = v.clone();
+            std::thread::spawn(move || v.list_dir("").is_ok())
+        })
+        .collect();
+    for h in hs {
+        assert!(h.join().unwrap());
+    }
+}
+
+/// 決まった順序で重ねる: A が問い合わせを持ったまま実行中に、B の操作が始まって終わる。
+/// A の問い合わせは B に消されず、B が A の問い合わせを取ることもない。
+#[test]
+fn overlapping_operations_do_not_swap_interactions() {
+    let t = T::password_only();
+    let entry = t.hub.entry("res", "sig", &t.opts(), None);
+    let (h2, e2) = (t.hub.clone(), entry.clone());
+    let a = std::thread::spawn(move || {
+        h2.exec(&e2, |e| async move {
+            let _ = e.state().ask_secret(SecretKind::Password, "", 0).await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            Err::<(), _>(RemoteError::Other("a".into()))
+        })
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let b = t.hub.exec(&entry, |_| async {
+        Err::<(), _>(RemoteError::Other("b".into()))
+    });
+    assert!(
+        matches!(&b, Err(Failure::Backend(e)) if e.0 == "b"),
+        "B は自分のエラーを受け取る: {b:?}"
+    );
+    let a = a.join().unwrap();
+    assert!(
+        matches!(
+            &a,
+            Err(Failure::Interaction(Interaction::NeedPassword {
+                retry: false
+            }))
+        ),
+        "A の問い合わせが失われた: {a:?}"
+    );
 }
 
 fn contains_text(dir: &Path, needle: &str) -> bool {
