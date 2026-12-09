@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=rviewer
+Name[ja]=rviewer
+Comment=ローカル / SSH / git リポジトリのファイルビューア
+Exec=rviewer
+Icon=rviewer
+Terminal=false
+Categories=Utility;FileTools;
+StartupNotify=true
+StartupWMClass=io.github.cbtks.Rviewer

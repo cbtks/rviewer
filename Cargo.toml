@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/rviewer-core", "crates/rviewer"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[profile.dev]
+# debug ビルドの target が 7 GB を超えるので、デバッグ情報を出さない。
+debug = 0
+
+[profile.release]
+debug = false
+
+# コピー元: rmemo (/home/chiba/git/rmemo) の Cargo.toml (コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07)
+# sctk-adwaita 0.10 は crossfont 0.8 (yeslogic-fontconfig-sys 5) を要求し、slint の fontique
+# (yeslogic-fontconfig-sys 6) と `links = "fontconfig"` が衝突する。0.9.0 を 0.8.99 として差し替える。
+# Wayland の窓の見出しの日本語が化けるのを防ぐ。
+[patch.crates-io]
+crossfont = { path = "third_party/crossfont" }
