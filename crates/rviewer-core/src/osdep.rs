@@ -187,6 +187,12 @@ pub fn open_url(url: &str) -> io::Result<()> {
     opener::open_browser(url).map_err(|e| io::Error::other(e.to_string()))
 }
 
+/// 既定のアプリで `path` を開く (ファイルの関連付け。Windows は ShellExecute 相当、Linux は `xdg-open`)。
+/// 単体テストはしない (環境のアプリを起動してしまうため)。
+pub fn open_path(path: &std::path::Path) -> io::Result<()> {
+    opener::open(path).map_err(|e| io::Error::other(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

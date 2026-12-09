@@ -14,6 +14,7 @@ use std::sync::Arc;
 use sha1::{Digest, Sha1};
 
 use crate::config::{Resource, ResourceType};
+use crate::gitrepo::Repo;
 use crate::osdep::{self, Env, Os};
 use crate::proc::{self, BackendError, Failure};
 
@@ -317,6 +318,66 @@ impl View for SshCmdView {
     }
 }
 
+// ---------------------------------------------------------------- git
+
+/// git リポジトリの 1 ブランチ。
+pub struct GitView {
+    repo: Repo,
+    branch: String,
+    cache: PathBuf,
+}
+
+impl GitView {
+    /// `cache` は `osdep::cache_dir` の値。
+    pub fn new(url: &str, branch: &str, cache: PathBuf) -> Self {
+        GitView {
+            repo: Repo::new(url, &cache),
+            branch: branch.to_owned(),
+            cache,
+        }
+    }
+
+    pub fn repo(&self) -> &Repo {
+        &self.repo
+    }
+}
+
+impl View for GitView {
+    fn key(&self) -> String {
+        format!("{}\0{}", self.repo.url, self.branch)
+    }
+
+    fn list_dir(&self, rel: &str) -> Result<Vec<Entry>, Failure> {
+        let rel = check_rel(rel)?;
+        let entries = self
+            .repo
+            .ls_tree(&self.branch, &rel)?
+            .into_iter()
+            .map(|(kind, name)| match kind.as_str() {
+                "tree" => Entry::new(name, true),
+                "commit" => Entry {
+                    special: true,
+                    ..Entry::new(name, false)
+                },
+                _ => Entry::new(name, false),
+            })
+            .collect();
+        Ok(sort_entries(entries))
+    }
+
+    fn fetch(&self, rel: &str) -> Result<PathBuf, Failure> {
+        let rel = check_rel(rel)?;
+        let data = self.repo.cat_file(&self.branch, &rel)?;
+        let mut dest = files_dir(&self.cache, &["git", &self.repo.url, &self.branch]);
+        dest.extend(rel_parts(&rel));
+        Ok(store(&dest, &data)?)
+    }
+
+    fn local_dir(&self, _rel: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
 // ---------------------------------------------------------------- 入口
 
 /// ssh のリソースの View を選ぶ。
@@ -328,15 +389,18 @@ pub fn ssh_view(res: &Resource, os: Os, env: &Env) -> Box<dyn View> {
 /// リソースの種別に合った View を作る。`branch` は git のときだけ使う。
 pub fn make_view(
     res: &Resource,
-    _branch: &str,
+    branch: &str,
     os: Os,
     env: &Env,
 ) -> Result<Box<dyn View>, BackendError> {
     match res.kind {
         ResourceType::Local => Ok(Box::new(LocalView::new(res, os, env))),
         ResourceType::Ssh => Ok(ssh_view(res, os, env)),
-        // TODO(S7): GitView (gitrepo) を作って返す。
-        ResourceType::Git => Err(BackendError::new("git はまだ対応していません")),
+        ResourceType::Git => Ok(Box::new(GitView::new(
+            &res.url,
+            branch,
+            osdep::cache_dir(os, env),
+        ))),
     }
 }
 
@@ -539,10 +603,15 @@ mod tests {
     }
 
     #[test]
-    fn test_make_view_git_unsupported_and_cache_dir() {
+    fn test_make_view_git_and_cache_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let env = Env::new(tmp.path()).with("RVIEWER_DIR", tmp.path().to_string_lossy());
-        assert!(make_view(&res(ResourceType::Git), "main", Os::Linux, &env).is_err());
+        let mut r = res(ResourceType::Git);
+        r.url = "https://example.com/o/r.git".to_owned();
+        let v = make_view(&r, "main", Os::Linux, &env).unwrap();
+        assert_eq!(v.key(), "https://example.com/o/r.git\0main");
+        assert!(v.local_dir("").is_none());
+        assert!(v.list_dir("../x").is_err());
         assert_eq!(osdep::cache_dir(Os::Linux, &env), tmp.path().join("cache"));
     }
 
