@@ -109,21 +109,21 @@ Rust と Slint に移すときに難しい点:
 
 ## プロジェクトの流儀
 
-rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀 (`CLAUDE.md`、`git log`、PR #15 / #17) に合わせます。決まりは S3 で rviewer の `CLAUDE.md` に書きます。
+rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀 (`CLAUDE.md`、`git log`、PR #15 / #17) と、Rust + Slint の作りは rmemo の流儀 (`/home/chiba/git/rmemo/CLAUDE.md`) に合わせます。決まりは S3 で rviewer の `CLAUDE.md` に書きます。
 
 - ビルドとテスト。ターゲットは S3 で Makefile に作る。
-  - ビルド: `cargo build` (`make build`)
-  - 実行: `cargo run` (`make run`)
-  - 全件テスト: `cargo test` (`make test`)
-  - 部分実行: `cargo test <モジュール名>::` (例: `cargo test config::`)
-  - 静的確認: `cargo fmt --check` と `cargo clippy --all-targets -- -D warnings` (`make check`)
-  - Windows 向けのビルド確認: `cargo build --target x86_64-pc-windows-gnu` (`make check-windows`)
+  - ビルド: `cargo build --workspace` (`make build`)
+  - 実行: `cargo run -p rviewer --` (`make run`)。手動で試すときは `RVIEWER_DIR=$(mktemp -d)` を付けて実際の設定に触れない。
+  - 全件テスト: `cargo test --workspace` (`make test`)
+  - 部分実行: `cargo test -p rviewer-core <モジュール名>::` (例: `cargo test -p rviewer-core config::`)
+  - 静的確認: `cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings` (`make lint`)
+  - Windows 向けのビルド確認: `cargo check --workspace --all-targets --target x86_64-pc-windows-gnu` と、同じターゲットの clippy (`make check-windows`)
   - 導入と削除: `make install` / `make uninstall`。sudo 不要で、`PREFIX` の既定は `~/.local`。試すときは `PREFIX=<一時ディレクトリ>` を渡す。
 - sudo の要るコマンドは使わない。
 - テストは実際の設定ディレクトリやネットワークに触れない。
-  - 設定の場所は環境変数 (U3 で決める名前) で一時ディレクトリに向ける。
+  - 設定の場所は環境変数 `RVIEWER_DIR` で一時ディレクトリに向ける。
   - git は一時ディレクトリに作ったリポジトリを `file://` で使う。
-  - SSH は偽の実装に差し替える。
+  - SSH は rmemo から写す testkit (同じプロセスで動くループバックの SSH / SFTP サーバー) を使う。`~/.ssh` と本物の ssh-agent には触れない。
 - コミット メッセージは日本語。1 行目に要約を書き、末尾に `(#1)` を付ける。例: `config.json の読み書きを追加 (#1)`。
 - PR
   - 題は日本語の要約に `(#1)` を付ける。
@@ -134,66 +134,153 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
 
 ## 方式
 
-以下は利用者が S2 で決めます。推奨は書いていますが、まだ決めていません。
+2026-12-10 に、利用者が U1-U7 と R1 をすべて推奨どおりに決めました。
 
-### U1. SSH の実装 (決定: 未決)
+S2 の途中で、利用者から「Slint / SSH の実装は rmemo (`/home/chiba/git/rmemo`) を参照する」と指示がありました。rmemo は memo を Rust + Slint で作り直したもので、Ubuntu (Wayland) と Windows 11 で動いています。構成は `memo-core` (GUI 非依存) と `rmemo` (Slint) の 2 crate です。そのため、各方式は rmemo の実装を流用する前提で比べ直しました。試作はすべて scratchpad (リポジトリの外) で行いました。
 
-| 案 | 内容 | 利点 | 欠点 |
-|---|---|---|---|
-| A | 外部の `ssh` コマンドだけ (xviewer の `SSHView` 相当) | 簡単。`~/.ssh/config`、ProxyJump、エージェントは OpenSSH がそのまま扱う | パスワード認証ができない。接続を使い回さないので遅い。Windows 11 では OpenSSH クライアントが要る (標準で入っている) |
-| B | A と、純 Rust の `russh` + `russh-sftp` (paramiko 相当) の両方 | xviewer と同じ機能になる (パスワード、接続の使い回し、ホスト鍵の確認)。C ライブラリが要らない | 作る量が最も多い。`~/.ssh/config` の解釈、known_hosts、エージェント接続 (Windows は名前付きパイプ) を自分で書く。async (tokio) が入る |
-| C | A と、`ssh2` (libssh2、C) の両方 | API が同期で、paramiko に近い | Windows のビルドで libssh2 と OpenSSL が要る (vendored にするとビルドが重い)。保守が停滞ぎみ |
+### U1. SSH の実装 (決定: B、2026-12-10)
 
-推奨は **B** です。最初に A を作り、B は別ステップ (S10) にします。S10 は省略してもよく、省略すると A だけになります。
+| 案 | 内容 | S2 の結果 |
+|---|---|---|
+| A | 外部の `ssh` コマンドだけ (xviewer の `SSHView` 相当) | パスワード認証ができず、接続も使い回さないので、xviewer と機能に差が出る |
+| B | A と、`russh =0.66.1` (暗号は ring) + `russh-sftp =4.0.0`。rmemo の実装をコピーして削る | rmemo の `memo-core` の remote 関連のテスト 141 件が通った。Windows 向けクロス ビルドは ring なら通る (既定の aws-lc-rs は NASM が無くて失敗)。exe は約 10 MB 増える |
+| C | A と、`ssh2` (libssh2) | Windows 向けクロス ビルドは通り、exe も小さい。ただしテスト用のサーバーが無いので、実際の sshd が無ければテストできない |
 
-### U2. Markdown → HTML のライブラリ (決定: 未決)
+B で rmemo から流用できるもの (`crates/memo-core/src/` の下):
+- `sshconfig.rs` (`~/.ssh/config` の自前の解析): Match、`Key=value` 形式、`%h` などの展開に対応している。russh-config は `Key=value` やタブ区切りを無視するので使わない。
+- `remote/`
+  - 接続の使い回しと、切れたら 1 回だけ張り直す処理 (`mod.rs` の `RemoteManager::call`)。
+  - 認証: エージェント → 鍵 → 暗号化した鍵 → パスワード (`auth.rs`)。Windows のエージェントは名前付きパイプ。
+  - ProxyJump の多段 (`connect.rs`)。
+  - known_hosts のハッシュ形式と SHA256 の指紋 (`hostkey.rs`)。
+  - 一覧と読み取り (`fs.rs`)。一覧はリンク先を stat し、壊れたリンクはフォルダでない扱いにする。
+  - ワーカー スレッド 1 本の実行器 (`worker.rs`)。
+  - 同じプロセスで動くテスト用の SSH / SFTP サーバー (`testkit.rs`)。
+- 認証とホスト鍵の問い合わせは `Prompter` トレイトで行う。これを xviewer の `NeedPassword` / `UnknownHostKey` (Interaction) に結び付ける。
 
-| 案 | 内容 | 利点 | 欠点 |
-|---|---|---|---|
-| A | `comrak` | GFM 互換 (表、取り消し線)。AST にソースの行の位置 (sourcepos) がある。AST をたどって自分で描画すれば、行番号を細かく付けられる | markdown-it-py と細部の出力が違う (テストの期待値の書き直しが要る) |
-| B | `pulldown-cmark` | 速く、広く使われている。イベントに byte offset がある | offset を行に直す処理と、行番号を入れる描画を自分で書く量が多い |
-| C | `markdown-it` (Rust への移植) | markdown-it-py とトークンの構造 (`map`) が同じで、移植が素直 | 保守が活発でない。版が古い |
+B で足すもの:
+- known_hosts を「読むのは `~/.ssh/known_hosts` と専用のもの、書くのは専用のものだけ」にする。rmemo は `~/.ssh/known_hosts` に書く。
+- `Entry.special` の判定 (mode の種別が FIFO などのとき)。
+- 取得したファイルをキャッシュに `.part` で書いて置き換える処理。
+- ProxyCommand は rmemo も対応していない。ProxyCommand があるときだけ ssh コマンド版 (A) に回す。ProxyJump はライブラリ版で扱える。
 
-推奨は **A** です。S2 で A と C を試作して、行番号の代表的なケース 10 件 (段落、リスト、コード、HTML ブロック、引用、表) の出力を比べてから決めます。
+推奨は **B** です。理由は 3 つあります。
+- rmemo で同じ版が両 OS で動いている。
+- testkit を使えば、実際の sshd 無しでテストできる。
+- ProxyJump とエージェントまで既にある。
 
-### U3. 名前と設定の扱い (決定: 未決)
+S6 で A を作り、S10 で rmemo からコピーして B を作ります。
+
+### U2. Markdown → HTML のライブラリ (決定: comrak (rmemo の preview を流用)、2026-12-10)
+
+rmemo の `crates/memo-core/src/preview.rs` (comrak。実装が約 775 行、テストが 70 件) は、xviewer の `opener.py` の Markdown 部分を移したものです。代表 10 件と追加 20 件の計 30 件で、xviewer の出力と比べました。
+
+- 行番号の位置と番号は 30 件すべて一致した。
+- 差は見た目に影響しないものだけだった。
+  - 取り消し線が `<s>` ではなく `<del>` になる。
+  - 項目の先頭が生 HTML か Mermaid のとき、改行が 1 つ入る。
+  - `javascript:` のリンクは、文字として残さず、中の文字だけにする。どちらも `href` は出ない。
+
+xviewer に合わせるために、rmemo の preview に直すこと (実装で約 50〜100 行):
+1. クラス名を `memo-ln` から `xv-ln` に変える。
+2. CSP と `<meta` / `<base` の無効化を、text モードにも当てる。rmemo は safe だけ。
+3. Mermaid の初期化を `if (window.mermaid)` で守る。
+4. head の並びを xviewer に合わせる: charset → base → CSP → script → viewport → title → style。viewport の meta を足す。
+5. `<base>` を、ローカルのファイルのときだけ付ける。
+6. Mermaid のローカルのパスを `data_dir()/mermaid.min.js` にする。
+7. memo-core に依存する部分を外す。
+
+markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が止まっていて、インデント コードに元の行の位置 (srcmap) が付かないためです。
+
+推奨は **comrak (rmemo の preview を流用)** です。
+
+### U3. 名前と設定の扱い (決定: A、2026-12-10)
 
 - 案 A: rviewer 専用にする。
-  - 設定の場所は `~/.config/rviewer/` (Windows は `%APPDATA%\rviewer\`)、テスト用の環境変数は `RVIEWER_DIR`、WM_CLASS / app_id は `rviewer`。
+  - 設定の場所は `~/.config/rviewer/` (Windows は `%APPDATA%\rviewer\`)、テスト用の環境変数は `RVIEWER_DIR`。
+  - app_id は rmemo (`io.github.cbtks.Rmemo`) に倣って `io.github.cbtks.Rviewer` にし、`.desktop` の `StartupWMClass` と揃える。
   - config.json の形式は xviewer と同じにし、ファイルを写せば使えるようにする。
 - 案 B: xviewer と設定を共有する (`~/.config/xviewer/` を読み書きする)。
 
 推奨は **A** です。両方を入れても互いに壊さないためです。
 
-### U4. 「同等」の範囲 (決定: 未決)
+### U4. 「同等」の範囲 (決定: 推奨どおり、2026-12-10)
 
 - tkinter の都合で生まれた細かな挙動は、Slint に合わせて変えてよいことにしたい。例: ブランチ一覧で ← を押すと親の行へ移る、選び直しても開き直さない。
 - 推奨: 正とするのは、xviewer の README に書かれた使い方と、#14 / #16 の完了条件。キー操作は、Slint の自前のツリーで同じ結果になるように作る。
+- S2 で分かった、xviewer と変えざるを得ない点:
+  - Wayland ではウィンドウの位置を取得も設定もできない。そのため大きさだけを保存する (rmemo と同じ)。X11 と Windows でも位置は保存しない。両方の OS で同じ動きにするという rmemo の流儀に合わせるためです。
+  - Linux の Slint のメニューはチェック印を描かない。そのため rmemo と同じく、ラベルに `✓` / `●` を付ける。
 
-### U5. PR の分け方 (決定: 未決)
+### U5. PR の分け方 (決定: B、2026-12-10)
 
 - 案 A: この issue で PR を 1 つ出す。
-- 案 B: 節目ごとに PR を分ける。例: (1) 土台と非 UI のモジュール (S3-S9)、(2) UI (S11-S14)、(3) SSH ライブラリ版 (S10)。
+- 案 B: 節目ごとに PR を分ける。例: (1) 土台と非 UI のモジュール (S3-S10)、(2) UI (S11-S14)。
 - 推奨は **B** です。差分が数千行になり、1 つの PR ではレビューが難しいためです。B にする場合は、S19 の PR 発行を節目ごとに繰り返し、最後の PR にだけ `Closes #1` を付けます。
+
+### U6. crate の構成と、rmemo のコードの持ち方 (決定: 2 crate のワークスペース、rmemo のコードはコピー、2026-12-10)
+
+- 構成
+  - 案 A: rmemo と同じ 2 crate のワークスペースにする。`crates/rviewer-core` (GUI 非依存、Slint を使わない) と `crates/rviewer` (Slint の UI と実行ファイル)。
+  - 案 B: 1 つの crate を lib と bin に分ける (初版の計画)。
+  - 推奨は **A** です。rmemo と同じ形にすると、コピーしたコードと流儀 (CLAUDE.md、Makefile、CI) をそのまま移せるためです。core 側を画面なしでテストするという決まりも、crate の境界で守られます。
+- rmemo のコード (sshconfig、remote、testkit、preview、osdep の Env / Os) の持ち方
+  - 案 A: rviewer にコピーし、rviewer の都合で削ったり直したりする。コピー元の版 (rmemo のコミット) を CLAUDE.md に記録する。
+  - 案 B: rmemo と共有する crate に切り出す。rmemo 側の変更が要る。
+  - 推奨は **A** です。B は rmemo のリポジトリを変える必要があり、この issue の範囲を超えるためです。コードを二重に持つことになるので、共有するかどうかは後で別の issue にします。
+
+### U7. フォルダの選択 (決定: A (`rfd`)、2026-12-10)
+
+- 案 A: `rfd` (OS 標準のダイアログ)。Linux は xdg-portal。両 OS でビルドは通った。ただし、ダイアログが出て結果が戻ることまでは確かめていない。
+- 案 B: rmemo の自作のダイアログ (`filedialog`) をフォルダ選択用に流用する。rmemo は rfd をやめて自作にした (rmemo の `docs/issue/2/PLANS.md`)。
+- 推奨は **A** です。必要なのはローカルのフォルダを 1 つ選ぶことだけで、テキストの入力欄にも直接書けるからです。S13 で実機で動かして、使えなければ B にします。
+
+### R1. Slint のライセンス (決定: (a)、2026-12-10)
+
+- Royalty-free 2.0 の条件は、次のどちらかの帰属表示。
+  - (a) 一番上のメニューから開ける About の画面に、`AboutSlint` の部品を出す。
+  - (b) バイナリを配る Web ページに、Slint のバッジを出す。
+- 推奨は **(a)** です。rmemo と同じく、「rviewer について」に `AboutSlint` を小さく出します。
+
+### S2 で分かった Slint の事実 (計画に反映する)
+
+- **ツリー:** 平らにした `[Row]` の `VecModel` を `ListView` に出し、`FocusScope` で包めば作れた。
+  - インデント、開閉の印、↑↓←→ Enter Space、ダブルクリック、選択の追従スクロールが動いた。スクロールは `content-y` で行う。2 つのツリーでのフォーカスの分離もできた。
+  - クリックの処理の中で `set_vec` すると、ダブルクリックが取れなくなる。行数が同じなら `set_row_data` で差分だけを書く。
+- **右クリックのメニュー:** `ContextMenuArea`、または `TouchArea.pointer-event` + `PopupWindow` で作れた。
+- **分割ペイン:** 自作の `Splitter` で作れた。ドラッグは `pos + (mouse-x - pressed-x)` の増分で足す。
+- **MenuBar**
+  - Linux では、Slint が窓の中に描く (約 40px)。Windows ではネイティブのメニューになる。
+  - rmemo はメニューにアクセラレータを登録せず、キーを自前のキー処理で受けている。Windows では femtovg とネイティブのメニューの組み合わせで黒い帯が出るので、rmemo の `winos::fit_frame_to_menu` の対策が要る見込み。
+- **app_id:** `slint::set_xdg_app_id()` で付く。X11 の WM_CLASS で確かめた。Wayland では未確認。
+- **HWND:** winit 経由で取れる (rmemo の `winos.rs`)。DWM の呼び出しは Windows 向けのビルドが通った。
+- **別スレッドの結果:** `invoke_from_event_loop` で UI に戻せた。
+- **パスワードの欄:** `LineEdit` の `input-type: InputType.password` で伏せ字になった。
+- **モーダル:** 窓の中に膜を張る形にする (rmemo の `dialog.slint`)。膜ではキーは止まらないので、モーダルの間はキーを自分で止める。
+- **ビルド**
+  - Linux のビルドで足りないシステムのパッケージは無かった。
+  - debug ビルドは `[profile.dev] debug = 0` にしないと、target が 7 GB を超える。
+  - release の exe は約 23〜24 MB (strip 後、SSH 抜き)。
+  - Wayland の窓の見出しで日本語が化けるのを防ぐため、rmemo の `[patch.crates-io] crossfont` (`third_party/crossfont`) の差し替えも持ってくる。
+- **版の固定:** Slint と `i-slint-backend-testing` は `=1.19.1` に固定する。画面なしのテストができる。
 
 ### 方式に関わる固定の選択 (比較不要)
 
 - git は xviewer と同じく `git` コマンドを `std::process::Command` で呼ぶ。`gix` / `git2` では部分 clone (`--filter=blob:none`) と credential helper を同じように扱えない。
-- 外部ライブラリの候補 (S3 で入れ、版は Cargo.lock で固定する)
+- 外部ライブラリの候補 (S3 で入れる)。rmemo と同じものは同じ版にし、Slint と russh は `=` で固定する。
   - 設定: `serde` / `serde_json`
-  - 場所: `dirs`
+  - 場所: rmemo の `osdep` (Os / Env を引数に取り、両 OS の動きを Linux 上でテストする)
   - 文字コード: `encoding_rs`
   - 一時ファイル: `tempfile`
   - ハッシュ: `sha1`
   - id: `uuid`
   - コマンドの分解: `shlex`
   - クリップボード: `arboard`
-  - フォルダの選択: `rfd`
-  - ブラウザと関連付けアプリ: `open`
+  - フォルダの選択: U7 で決める
+  - ブラウザと関連付けアプリ: rmemo の `osdep` の URL を開く処理に合わせる
   - nonce: `getrandom`
-  - Windows のレジストリと DWM: `windows`
+  - Windows のレジストリと DWM: rmemo と同じ `windows-sys`
   - コマンドのタイムアウト: `wait-timeout`
-- 構成は 1 つの crate で lib と bin に分ける。UI に依存しないモジュールは lib に置き、`slint` を使わない。xviewer の「`app.py` / `dialogs.py` 以外は tkinter を import しない」に当たる決まり。
 
 ## スコープ
 
@@ -211,14 +298,14 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
   - テキスト判定。memo コマンドと、無いときの代わり。関連付けアプリ。
   - Markdown → HTML: 行番号、Mermaid、text / safe / raw、CSP、nonce、sanitize、head の並び。
   - リモートのファイルはキャッシュに取り寄せる。
-- SSH: ssh コマンド版。U1 が B か C なら、ライブラリ版 (パスワード、ホスト鍵の確認、接続の使い回し) も作る。
+- SSH: ライブラリ版 (パスワード、ホスト鍵の確認、接続の使い回し、ProxyJump)。ProxyCommand のあるホストは ssh コマンド版。
 - 外観
   - system / light / dark と、system のときの OS への追従。
   - 配色 16 キー (xviewer と同じ値)。
   - Windows のタイトル バーのダーク化。
 - 設定
   - config.json (xviewer と同じ形式) の読み書きと正規化。書き込みは一時ファイルから置き換える。
-  - ウィンドウの大きさと位置、分割の位置、最後の場所の保存。
+  - ウィンドウの大きさ (位置は保存しない。U4)、分割の位置、最後の場所の保存。
 - メニュー
   - ファイル / 表示 / 設定 / ヘルプ。
   - キー: Ctrl+N、Ctrl+Q、F5。
@@ -236,6 +323,9 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
 - CI (GitHub Actions)。リポジトリに CI が無く、issue の要件にも無いため。Windows のビルドを継続して確かめたくなったら別 issue にする。
 - xviewer から rviewer への設定の自動の引き継ぎ (U3 が A の場合)。形式は同じなので、手で写せば足りるため。
 - アイコンの生成ツール (`tools/make_icon.py`) の移植。xviewer のアイコン (PNG / SVG) を写して使うため。
+- rmemo と共有する crate への切り出し (U6)。rmemo のリポジトリを変える必要があり、この issue の範囲を超えるため。
+- ProxyCommand のライブラリ版での扱い。rmemo も対応しておらず、ssh コマンド版に回せば使えるため。
+- ウィンドウの位置の保存 (U4)。Wayland で位置を扱えないため。
 
 ## ステップ
 
@@ -248,7 +338,7 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
   - `docs/issue/1/PLANS.md` をコミットする (`issue #1 の対応計画を追加 (#1)`)。
 - 完了条件: `git status` がクリーンで、`feature/issue1-rust-rewrite` にいる。
 
-### S2. 方式の試作と決定  [~] 実行中
+### S2. 方式の試作と決定  [x] 完了
 - 担当: general-purpose (試作)、メイン (比較結果の提示)
 - 依存: S1
 - 対象: スクラッチパス (リポジトリの外) の試作。比較結果は `docs/issue/1/PLANS.md` の「方式」に書く。
@@ -260,33 +350,39 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
      - Linux の app_id / WM_CLASS の設定。
      - Windows の HWND の取得 (winit のハンドル)。
      - ウィンドウの大きさと位置の取得と設定。
-  2. U2 の比較: comrak と markdown-it (Rust) で、行番号の代表的なケース 10 件の出力を作り、xviewer の期待 HTML との差を表にする。
-  3. U1 の比較: russh + russh-sftp で、ローカルの sshd に鍵認証で `listdir` するだけの試作をする。Linux で動かし、Windows 向けのクロス ビルドが通るかも確かめる。宛先は `127.0.0.1`、`~/.ssh` は変えない。
-  4. 結果を「方式」の各表に書き足し、U1-U5 の決定を求める。
-- ⏸ 利用者確認: U1 (SSH)、U2 (Markdown)、U3 (名前と設定)、U4 (同等の範囲)、U5 (PR の分け方) を決めてもらう。決まった内容を「方式」に「決定: …」と書き、改訂履歴に書き足す。
-- 完了条件: U1-U5 がすべて「決定」になり、PLANS.md をコミットした。
+  2. U2 の比較: rmemo の preview (comrak) と xviewer の出力を比べる (利用者の指示で rmemo を参照)。
+  3. U1 の比較: rmemo の remote (russh + russh-sftp) の調査と、Windows 向けのクロス ビルドの確認。
+  4. 結果を「方式」に書き、決定を求める。
+- ⏸ 利用者確認: U1-U7 と R1。2026-12-10 に、すべて推奨どおりと決まった。
+- 完了条件: U1-U7 と R1 がすべて「決定」になり、PLANS.md をコミットした。
 
-### S3. プロジェクトの土台  [ ] 未着手
+### S3. プロジェクトの土台  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
-- 対象: `Cargo.toml`、`build.rs`、`src/main.rs`、`src/lib.rs`、`ui/app.slint`、`Makefile`、`CLAUDE.md`、`assets/icons/`
+- 対象: `Cargo.toml` (ワークスペース)、`crates/rviewer-core/`、`crates/rviewer/` (`build.rs`、`src/main.rs`、`ui/app.slint`)、`third_party/crossfont/`、`Makefile`、`CLAUDE.md`、`.gitignore`、`crates/rviewer/assets/icons/`
 - 作業:
-  - `cargo init --name rviewer`。lib (`src/lib.rs`) と bin (`src/main.rs`) に分ける。
-  - `slint` と `slint-build` を入れ、空のウィンドウを出す。
-  - `src/main.rs` に `#![cfg_attr(windows, windows_subsystem = "windows")]` を付ける。
-  - 「方式」の固定の選択に挙げたクレートのうち、S4 以降ですぐ使うものを入れる。
-  - xviewer の `xviewer/icons/*` を `assets/icons/` に写し、名前を rviewer に変える。
-  - Makefile に次のターゲットを作る: `build` / `run` / `test` / `check` / `check-windows` / `install` / `uninstall`。
-    - `install` は、xviewer の Makefile と同じ形で `$(PREFIX)/bin/rviewer`、`.desktop`、hicolor のアイコンを入れる。
-  - rviewer の `CLAUDE.md` を書く。内容は、構成、「プロジェクトの流儀」、守ること。
-    - 守ることは、xviewer の CLAUDE.md の「守ること」を Rust に置き換えたもの。例: lib は slint に依存しない、View のパスの決まり、外部コマンドの決まり、UI スレッドの決まり。
-  - Linux のビルドに足りないシステムのパッケージがあれば、それを記録して利用者に知らせる (sudo では入れない)。
-- 完了条件: `make build`、`make test`、`make check`、`make check-windows` がすべて通る。`make run` で空のウィンドウが出る (メインが目で見て確かめる)。
+  - rmemo (`/home/chiba/git/rmemo`、読み取りのみ) の `Cargo.toml`、`crates/*/Cargo.toml`、`Makefile`、`CLAUDE.md`、`.github/workflows/ci.yml` を読み、同じ形でワークスペースを作る。
+    - `[workspace]` の members は `crates/rviewer-core` と `crates/rviewer`。edition、license (MIT)、resolver は rmemo に合わせる。
+    - `[patch.crates-io] crossfont` と `third_party/crossfont` を rmemo から写す (Wayland の窓の見出しの日本語対策)。
+    - `[profile.dev] debug = 0` を入れる (debug の target が 7 GB を超えるため)。
+  - `crates/rviewer-core`: GUI 非依存の lib。Slint に依存しない。空のモジュール構成と、rmemo の `memo-core::osdep` (Os / Env) を写したものを置く。コピー元の rmemo のコミットを CLAUDE.md に書く。
+  - `crates/rviewer`: bin。`slint =1.19.1` と `slint-build`、dev-dependency に `i-slint-backend-testing =1.19.1`。features は rmemo と同じ (`unstable-winit-030` など)。空のウィンドウを出す。
+    - `src/main.rs` に `#![cfg_attr(windows, windows_subsystem = "windows")]` を付ける。
+    - `slint::set_xdg_app_id("io.github.cbtks.Rviewer")` を、ウィンドウを作った後、表示の前に呼ぶ。
+  - 「方式」の固定の選択に挙げたクレートのうち、S4 以降ですぐ使うものを入れる。rmemo と同じクレートは同じ版にする。
+  - xviewer の `xviewer/icons/*` を `crates/rviewer/assets/icons/` に写し、名前を rviewer に変える。
+  - Makefile のターゲットは rmemo に合わせる: `build` / `run` / `test` / `lint` / `check-windows` / `install` / `uninstall`。
+    - `install` は rmemo の形に合わせ、`$(PREFIX)/bin/rviewer`、`.desktop` (`StartupWMClass=io.github.cbtks.Rviewer`)、hicolor のアイコンを入れる。
+  - rviewer の `CLAUDE.md` を、rmemo の CLAUDE.md の構成で書く。
+    - 内容は、コマンド、実際のデータに触れない (`RVIEWER_DIR`、`~/.ssh` に触れない)、流儀、crate の構成。
+    - 守ることには、xviewer の CLAUDE.md の「守ること」を Rust に置き換えたものも入れる。例: core は Slint に依存しない、View のパスの決まり、外部コマンドの決まり、UI スレッドの決まり。
+  - CI は非スコープなので作らない。
+- 完了条件: `make build`、`make test`、`make lint`、`make check-windows` がすべて通る。`RVIEWER_DIR=$(mktemp -d) make run` で空のウィンドウが出る (メインが目で見て確かめる)。
 
 ### S4. proc と config  [ ] 未着手
 - 担当: general-purpose
 - 依存: S3
-- 対象: `src/proc.rs`、`src/config.rs`
+- 対象: `crates/rviewer-core/src/proc.rs`、`crates/rviewer-core/src/config.rs`
 - 作業:
   - proc
     - `run(args, env, timeout)`: stdin は null。既定のタイムアウトは 120 秒。Windows では `CREATE_NO_WINDOW` を付ける。
@@ -294,33 +390,35 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
     - `Interaction` は列挙型で、`NeedPassword { retry }` と `UnknownHostKey { host, key_type, fingerprint }` を持つ。
     - 外部プロセスを切り離して起動する `spawn_detached`。
   - config
-    - xviewer の `config.py` の項目、既定値、正規化 (棚卸しの表のとおり) を serde で寛容に読む。
+    - xviewer の `config.py` の項目、既定値、正規化を serde で寛容に読む。
       - 型が違う値は既定値に戻す。
       - `resources` の要素が不正なら飛ばす。xviewer が捕まえていない AttributeError の件も、ここでは寛容に扱う。
+    - `geometry` は大きさ (`WxH`) だけを読み書きする。xviewer の `WxH+X+Y` を読んだときは位置を捨てる (U4)。
     - 書き込みは一時ファイルからの rename にする。
-    - `config_dir` / `cache_dir` / `data_dir` は、Linux は XDG、Windows は `APPDATA` / `LOCALAPPDATA`。U3 で決めた環境変数で上書きできるようにする。
+    - `config_dir` / `cache_dir` / `data_dir` は、Linux は XDG、Windows は `APPDATA` / `LOCALAPPDATA` の下の `rviewer`。`RVIEWER_DIR` で上書きできるようにする。OS と環境は osdep の Os / Env を引数に取り、Windows の動きも Linux 上でテストする。
   - テスト
     - xviewer の `tests/test_config.py` の約 16 件を同じ内容で移す。
     - proc は、タイムアウト、終了コードが 0 でないとき、コマンドが無いときを確かめる。
-- 完了条件: `cargo test config::` と `cargo test proc::` が PASS。`make check` が通る。
+- 完了条件: `cargo test -p rviewer-core config::` と `cargo test -p rviewer-core proc::` が PASS。`make lint` が通る。
 
 ### S5. appearance  [ ] 未着手
 - 担当: general-purpose
 - 依存: S4
-- 対象: `src/appearance.rs`
+- 対象: `crates/rviewer-core/src/appearance.rs`
 - 作業:
+  - rmemo の `memo-core::theme` を読み、使える部分は合わせる。
   - `normalize_appearance`、`resolve_dark`、`palette` (LIGHT / DARK の 16 キー。値は xviewer の `appearance.py` と同じ)。
   - `system_prefers_dark`
     - Windows はレジストリの `AppsUseLightTheme`。
     - Linux は `GTK_THEME`、`gsettings get ... color-scheme`、`gtk-theme` の順に見る。gsettings のタイムアウトは 2 秒。判定できなければ `None`。
     - 判定の入力 (環境変数、コマンドの結果、レジストリ) は差し替えられる形にする。
   - テスト: xviewer の `tests/test_appearance.py` の約 12 件を移す。
-- 完了条件: `cargo test appearance::` が PASS。
+- 完了条件: `cargo test -p rviewer-core appearance::` が PASS。
 
 ### S6. backends (View、Local、ssh コマンド)  [ ] 未着手
 - 担当: general-purpose
 - 依存: S4
-- 対象: `src/backends.rs`
+- 対象: `crates/rviewer-core/src/backends.rs`
 - 作業:
   - `trait View: Send + Sync`
     - メソッドは `list_dir(rel)`、`fetch(rel) -> PathBuf`、`local_dir(rel) -> Option<PathBuf>`、`key()`。
@@ -334,17 +432,17 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
     - シンボリック リンクは先を見る。
     - Windows では rel の `\` と `:` を拒否する。
     - ファイル名に UTF-8 でない部分があれば、置き換え文字 (lossy) で表示する。そうしたファイルは開けないことにし、エラーにする。
-  - `SshCmdView`
+  - `SshCmdView` (ProxyCommand のあるホストと、`RVIEWER_SSH=openssh` のときに使う。S10 参照)
     - 引数は `ssh -o BatchMode=yes -o ConnectTimeout=15 [-p port] -- host <cmd>`。
     - 一覧は `ls -1ApL` で取り、取得は `cat` で行う。
     - リモートのパスは `_remote_quote` 相当で引用する (`~` を `"$HOME"` にする)。
   - テスト: xviewer の `tests/test_backends.py` の 7 件を移す。ssh はコマンドの引数列と出力の解釈を確かめ、実機には繋がない。
-- 完了条件: `cargo test backends::` が PASS。
+- 完了条件: `cargo test -p rviewer-core backends::` が PASS。
 
 ### S7. gitrepo と GitView  [ ] 未着手
 - 担当: general-purpose
 - 依存: S6
-- 対象: `src/gitrepo.rs`、`src/backends.rs`
+- 対象: `crates/rviewer-core/src/gitrepo.rs`、`crates/rviewer-core/src/backends.rs`
 - 作業:
   - 関数
     - `parse_url`: scheme 形式、scp 形式、Windows のドライブ、ローカルのパス。GitHub / GitLab の判定。
@@ -358,12 +456,12 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
     - リポジトリのディレクトリごとにロックを持つ。
   - `GitView` を backends に足す。
   - テスト: xviewer の `tests/test_gitrepo.py` を移す。一時ディレクトリの `file://` リポジトリを使う。
-- 完了条件: `cargo test gitrepo::` と `cargo test backends::` が PASS。
+- 完了条件: `cargo test -p rviewer-core gitrepo::` と `cargo test -p rviewer-core backends::` が PASS。
 
 ### S8. opener (テキスト判定、memo、関連付けアプリ)  [ ] 未着手
 - 担当: general-purpose
 - 依存: S6
-- 対象: `src/opener.rs`
+- 対象: `crates/rviewer-core/src/opener.rs`
 - 作業:
   - テキスト判定
     - `TEXT_EXTS` / `TEXT_NAMES` / `BINARY_EXTS` は xviewer と同じ一覧にする。
@@ -372,59 +470,60 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
   - 開く処理
     - memo コマンドの組み立て。分解は Linux が POSIX の shlex、Windows がクォートを外す。`{file}` を置き換え、無ければ末尾に足す。
     - コマンドが見つからなければ、Windows はメモ帳、Linux は関連付けアプリで開く。
-    - `open_with_default` (`open` クレート)。
+    - `open_with_default`: rmemo の osdep の URL を開く処理に合わせる。
     - `open_file` が、Markdown、テキスト、それ以外に振り分ける。Markdown の変換は S9。
     - 起動の部分は差し替えられる形にする。
   - テスト: xviewer の `tests/test_opener.py` のうち、テキスト判定、memo、関連付けアプリ、振り分けの部分を移す。
-- 完了条件: `cargo test opener::` が PASS。
+- 完了条件: `cargo test -p rviewer-core opener::` が PASS。
 
-### S9. opener (Markdown → HTML)  [ ] 未着手
+### S9. Markdown → HTML (rmemo の preview を流用)  [ ] 未着手
 - 担当: general-purpose
 - 依存: S8
-- 対象: `src/markdown.rs` (または `src/opener/markdown.rs`)
+- 対象: `crates/rviewer-core/src/preview.rs`
 - 作業:
-  - U2 で決めたライブラリで、CommonMark に表と取り消し線を足し、linkify は無しにする。
-  - 3 つのモード
-    - `text`: HTML を文字として出す。
-    - `safe`: CSP、`sanitize_body`、`<meta` / `<base` の無効化。
-    - `raw`: 何もしない。
-  - head の並びは charset → base (local のときだけ) → CSP (raw 以外) → mermaid の script 2 つ → viewport → title → style。body の後に script を置かない。
-  - nonce: ランダムで、外から渡す値は `[A-Za-z0-9_-]+` に限る。
-  - Mermaid
-    - `data_dir()/mermaid.min.js` があればそれを使い、SRI は付けない。
-    - 無ければ jsDelivr の mermaid@11.4.1 を、xviewer と同じ sha384 の SRI と `crossorigin` 付きで読む。
-    - テーマは `prefers-color-scheme` に従う。
-  - 行番号: xviewer の規則 (棚卸し 1.5 の「行番号」) のとおりに付ける。CSS は xviewer と同じ。
-  - `javascript:` のリンクを無効にする。
-  - 出力先は `cache/html/<sha1>/<stem>.html` で、ブラウザで開く。失敗したら関連付けアプリで開く。
+  - rmemo の `crates/memo-core/src/preview.rs` を、実装とテストごと写す。memo-core に依存する部分 (location、storage の HtmlMode など) は rviewer-core の型に置き換える。
+  - xviewer に合わせて直す (「方式 U2」の 1〜7)。
+    - クラス名を `xv-ln` / `xv-ln-block` にする。
+    - CSP と `<meta` / `<base` の無効化を text モードにも当てる (`mode != Raw`)。
+    - Mermaid の初期化を `if (window.mermaid)` で守る。
+    - head の並びを charset → base → CSP → script → viewport → title → style にし、viewport の meta を足す。
+    - `<base>` はローカルのファイルのときだけ付ける (`Option`)。
+    - Mermaid のローカルのパスを `data_dir()/mermaid.min.js` にする。CDN は jsDelivr の mermaid@11.4.1 と xviewer と同じ sha384 の SRI。
+  - 出力先は `cache/html/<sha1>/<stem>.html` で、ブラウザで開く。失敗したら関連付けアプリで開く。opener の `open_file` から呼ぶ。
   - テスト
-    - xviewer の `tests/test_opener.py` の Markdown の部分 (約 70 件) を移す。
-    - 期待値が markdown-it-py の出力そのものに依存するもの (空白や改行の位置など) は、意味が同じ判定 (要素の有無、番号、順序) に書き直してよい。書き直した件は、件名と理由を進捗ログに残す。
-- 完了条件: `cargo test markdown::` が PASS。CSP、head の並び、`sanitize_body`、nonce の件は、xviewer と同じ判定のままで PASS。
+    - rmemo のテスト 70 件を、上の直しに合わせて直す。
+    - xviewer の `tests/test_opener.py` の Markdown の部分で、rmemo のテストに無いものを足す。少なくとも `test_mermaid_initialize_guarded`、`test_markdown_no_base_without_base_dir`、text モードの CSP、head の並び。
+    - 取り消し線の `<del>`、項目内の改行、`javascript:` のリンクの描き方の違いは、xviewer との違いとして許容し、進捗ログに書く。
+- 完了条件: `cargo test -p rviewer-core preview::` が PASS。CSP、head の並び、`<meta` / `<base` の無効化、nonce の件は、xviewer と同じ判定で PASS。
 
-### S10. SSH のライブラリ版 (U1 が B か C のとき。A なら省略)  [ ] 未着手
+### S10. SSH のライブラリ版 (rmemo の remote を流用)  [ ] 未着手
 - 担当: general-purpose
 - 依存: S6
-- 対象: `src/sshconn.rs`
+- 対象: `crates/rviewer-core/src/sshconfig.rs`、`crates/rviewer-core/src/remote/`
 - 作業:
-  - `~/.ssh/config` の解釈: HostName / User / Port / IdentityFile / ProxyCommand / ProxyJump。ProxyJump があるときは ssh コマンド版に回す。
-  - 認証はエージェント、鍵ファイル、パスワードの順に試す。パスワードはメモリにだけ持ち、失敗したら捨てて `NeedPassword { retry }` を返す。
-  - ホスト鍵
-    - `~/.ssh/known_hosts` と専用の known_hosts を読む。
-    - 未知の鍵なら `UnknownHostKey` (指紋は `SHA256:<base64>`) を返す。
-    - 了承されたら、専用の known_hosts にだけ書く。一致しない鍵は接続エラーにする。
-  - 接続
-    - リソースごとに 1 本の接続を使い回す。切れていたら 1 度だけ繋ぎ直す。
-    - `drop` / `close_all`。
-    - タイムアウトは接続 15 秒、認証 20 秒。
-  - `ssh_view()` の選び方: 環境変数 `<U3 の接頭辞>_SSH=openssh` のとき、またはライブラリ版が使えないとき (ProxyJump があるなど) は ssh コマンド版を使う。
-  - テスト: xviewer の `tests/test_sshconn.py` の 4 件を移す。接続部分は偽の SFTP に差し替える。
-- 完了条件: `cargo test sshconn::` が PASS。手動で、`127.0.0.1` の sshd に鍵認証とパスワード認証で一覧が取れる (設定の場所は一時ディレクトリにし、`~/.ssh` は変えない)。
+  - rmemo の `crates/memo-core/src/sshconfig.rs` と `remote/{mod,connect,auth,hostkey,fs,worker,testkit}.rs` を写す。`russh =0.66.1` (default-features を切って ring) と `russh-sftp =4.0.0` は rmemo と同じ指定にする。testkit は feature `testkit` にする。
+  - rviewer に要らないもの (書き込み、`atomic_write`、Document への依存、保護操作など) を削る。
+  - 直すこと
+    - known_hosts: 読むのは `~/.ssh/known_hosts` と専用の `config_dir()/known_hosts`。書くのは専用のものだけ。
+    - `Prompter` を `Interaction` に結び付ける。パスワードはメモリにだけ持ち、失敗したら捨てて `NeedPassword { retry }`。未知の鍵は `UnknownHostKey` (指紋は `SHA256:<base64>`)。
+    - 一覧の `Entry.special`: mode の種別が FIFO / ソケット / デバイスのとき。
+    - 取得はキャッシュに `.part` で書いて置き換える (backends の `store`)。読み取りの上限は rmemo の 20 MB をそのまま使う。
+    - `~` は `fs::home` で解く。タイムアウトは接続 15 秒、認証 20 秒にする。
+  - `SshLibView` を backends に足す。`ssh_view()` の選び方は次のとおり。
+    - `RVIEWER_SSH=openssh` のとき、または `~/.ssh/config` に ProxyCommand があるときは `SshCmdView`。
+    - それ以外は `SshLibView`。ProxyJump はライブラリ版で扱う。
+  - リソースの編集・削除と終了で、接続とパスワードを捨てる (`drop` / `close_all`)。
+  - テスト
+    - rmemo の remote と sshconfig のテストのうち、残した機能のもの。
+    - xviewer の `tests/test_sshconn.py` の 4 件を、testkit のサーバーで移す。
+    - 一覧 (リンク先がフォルダのリンク、壊れたリンク)、専用の known_hosts への書き込み、ProxyCommand で ssh コマンド版に回ること。
+    - `~/.ssh` と本物の ssh-agent に触れない (rmemo の CLAUDE.md と同じ決まり)。
+- 完了条件: `cargo test -p rviewer-core --features testkit remote` と `cargo test -p rviewer-core sshconfig::` が PASS。`make check-windows` が通る。
 
 ### S11. UI のモデル層 (状態機械)  [ ] 未着手
 - 担当: general-purpose
-- 依存: S5、S7、S9 (U1 が B か C なら S10 も)
-- 対象: `src/model/` (slint に依存しない)
+- 依存: S5、S7、S9、S10
+- 対象: `crates/rviewer-core/src/model/` (Slint に依存しない)
 - 作業:
   - リソース一覧のモデル
     - リソースの行とブランチの行。開閉と選択を持つ。
@@ -435,44 +534,49 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
     - 平らな行の列を作る: 深さ、開閉、ダミー行、「(読めません)」。
     - 開いたときに読み込む。隠しファイルを切り替える。
     - 記憶した場所まで順に開き、そこを選ぶ。
+    - 行の変化を「同じ行数なら行ごとの書き換え、変わるなら差し替え」の形で UI 側に渡せるようにする (S2: クリックの処理の中で `set_vec` するとダブルクリックが取れない)。
+  - キー処理: ↑↓←→ Enter Space、F5、Ctrl+N、Ctrl+Q をモデル側で解釈する。rmemo の `keymap` と同じく、メニューにアクセラレータを登録せず、キーはここだけで処理する。
   - 非同期の実行
     - 処理は別スレッドで実行し、結果をメッセージでモデルに戻す。
     - 世代番号で古い結果を捨てる。
     - `Interaction` を受けたら、利用者に尋ねる要求を出し、答えを受けて同じ処理をやり直す。
-  - キー操作の意味: ↑↓←→ Enter Space、F5、ダブルクリック、右クリック。U4 の決定に従い、xviewer と同じ結果になるようにする。
   - テスト
     - xviewer の `tests/test_gui.py` の約 35 件のうち、状態遷移に関わるものをモデル層のテストとして移す。
       - ローカルの閲覧と場所の戻し、git のブランチからツリー。
       - #14 の開閉 5 件、#16 の取り直し 8 件、F5 の 2 件。
     - git は `file://`、ssh は偽の View を使う。
-- 完了条件: `cargo test model::` が PASS。
+- 完了条件: `cargo test -p rviewer-core model::` が PASS。
 
 ### S12. UI (Slint): メイン ウィンドウ  [ ] 未着手
 - 担当: general-purpose
 - 依存: S11
-- 対象: `ui/*.slint`、`src/ui/` (bin 側)
+- 対象: `crates/rviewer/ui/*.slint`、`crates/rviewer/src/`
 - 作業:
   - 画面
-    - メニュー バー: ファイル / 表示 / 設定 / ヘルプ。項目と Ctrl+N / Ctrl+Q / F5 は xviewer と同じ。
-    - 分割ペインの左に、ボタン列 (追加 / 編集 / 削除 / ↑ / ↓) とリソースのツリー。
+    - メニュー バー: ファイル / 表示 / 設定 / ヘルプ。項目は xviewer と同じ。
+      - キーはラベルに併記するだけで、アクセラレータは登録しない (rmemo の `menu.rs` と同じ)。
+      - チェックとラジオは、ラベルに `✓` / `●` を付けて表す (Linux の Slint のメニューが印を描かないため)。
+      - Windows では rmemo の `winos::fit_frame_to_menu` の対策を入れる。
+    - 自作の分割ペインの左に、ボタン列 (追加 / 編集 / 削除 / ↑ / ↓) とリソースのツリー。
     - 分割ペインの右に、場所の表示とファイル ツリー。
     - ステータス バー。エラーはエラー色で出す。処理中は待ちカーソル。
-  - ツリーの部品: S2 の試作をもとに、2 つのツリーで同じ部品を使う。アイコン (folder / file / markdown / branch / repo / remote / special) を描く。
-  - 右クリックのメニュー
+  - ツリーの部品: S2 の試作 (`/tmp/claude-1000/s/101604924707/scratchpad/slint-proto/ui/app.slint` の `Tree`。消えていれば PLANS.md の「S2 で分かった Slint の事実」から作る) をもとに、2 つのツリーで同じ部品を使う。アイコン (folder / file / markdown / branch / repo / remote / special) を描く。
+  - 右クリックのメニュー (`ContextMenuArea`)
     - git リソースの行だけに「ブランチ一覧を更新」を出す。
     - ファイルの行に「開く」「パスをコピー」を出す。コピーは `arboard`。
   - S11 のモデルと結ぶ。別スレッドの結果は `invoke_from_event_loop` で UI に戻す。
-  - UI の結合テスト (`i-slint-backend-testing` で画面を出さずに動かす): 起動、ローカル リソースの表示、ファイルを開く要求の 3 件。この backend が使えなければ、使えない理由を進捗ログに残して省く。
-- 完了条件: `make build` と `make test` が通る。`make run` で、ローカル リソースと `file://` の git リソースの閲覧、ファイルを開く操作、F5 ができる。メインが目で見て確かめ、結果を進捗ログに書く。
+  - UI の結合テスト (`i-slint-backend-testing` で画面を出さずに動かす): 起動、ローカル リソースの表示、ファイルを開く要求の 3 件。
+- 完了条件: `make build` と `make test` が通る。`RVIEWER_DIR=$(mktemp -d) make run` で、ローカル リソースと `file://` の git リソースの閲覧、ファイルを開く操作、F5 ができる。メインが目で見て確かめ、結果を進捗ログに書く。
 
 ### S13. UI (Slint): ダイアログ  [ ] 未着手
 - 担当: general-purpose
 - 依存: S12
-- 対象: `ui/dialogs.slint`、`src/ui/dialogs.rs`
+- 対象: `crates/rviewer/ui/dialogs.slint`、`crates/rviewer/src/dialogs.rs`
 - 作業:
+  - ダイアログは rmemo の `dialog.slint` と同じく、窓の中に膜を張る形にする。開いている間は、下のツリーにキーを渡さない。
   - リソースの追加と編集
     - 種別のラジオで入力欄を切り替える。表示名を自動で決める (`default_name`)。git の URL の判定を出す。
-    - 「参照...」でフォルダを選ぶ (`rfd`)。
+    - 「参照...」でフォルダを選ぶ (`rfd`、Linux は xdg-portal)。`rfd` は別スレッドで呼び、結果を `invoke_from_event_loop` で戻す。
     - 入力エラーの表示。local のフォルダが無いときは「このまま登録しますか?」と確かめる。
     - Enter で OK、Esc で取り消す。
   - 編集で接続先が変わったときは、記憶した場所と、SSH の接続とパスワードを捨てる。
@@ -480,23 +584,23 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
   - パスワードの入力 (伏せ字)。再入力のときは文言を変える。
   - ホスト鍵の確認 (指紋と種類を出す)。
   - 「テキストを開くコマンド...」の入力。空なら無視する。
-  - 「rviewer について」。バージョンを出す。Slint の帰属表示が要るなら、ここに入れる (未決事項 R1)。
+  - 「rviewer について」。バージョンと、`AboutSlint` (rmemo の `subwindows.slint` と同じ大きさ) を出す。
   - エラーのダイアログ。
   - 文言は xviewer と同じにする (`xviewer` の部分は `rviewer` に変える)。
-- 完了条件: `make test` が通る。`make run` で各ダイアログを開き、OK と取り消しの両方を試す。結果をメインが進捗ログに書く。
+- 完了条件: `make test` が通る。`make run` で各ダイアログを開き、OK と取り消しの両方を試す。「参照...」でフォルダを選んで結果が欄に入ることも確かめる (U7。入らなければ利用者に報告し、rmemo の自作ダイアログへの切り替えを相談する)。結果をメインが進捗ログに書く。
 
 ### S14. UI (Slint): 外観、ウィンドウ、設定の保存  [ ] 未着手
 - 担当: general-purpose
 - 依存: S13
-- 対象: `ui/theme.slint`、`src/ui/appearance.rs`、`src/ui/window.rs`
+- 対象: `crates/rviewer/ui/theme.slint`、`crates/rviewer/src/` (外観、ウィンドウ、保存)
 - 作業:
   - 外観
     - パレットを Slint の `global` に入れる。system / light / dark はメニューから選び、すぐに切り替える。
     - system のときは 2 秒ごとに別スレッドで OS の明暗を調べる。判定できなければ今の外観を保つ。
-    - Windows では、DWM でタイトル バーをダークにする (属性 20、失敗したら 19)。HWND は S2 で確かめた方法で取る。
+    - Windows では、DWM でタイトル バーをダークにする (rmemo の `winos.rs` の方法。属性 20、失敗したら 19)。
   - ウィンドウ
-    - 大きさと位置、分割の位置を保存して戻す。既定は 1000x650。Wayland で位置が取れなければ、大きさだけにする。
-    - ウィンドウのアイコン。Linux では app_id / WM_CLASS を `rviewer` にし、`.desktop` の `StartupWMClass` と揃える。
+    - 大きさと分割の位置を保存して戻す。既定は 1000x650。位置は保存しない (U4)。大きさは rmemo の `session.rs` と同じく、論理 px で保存し `set_size(LogicalSize)` で戻す。
+    - ウィンドウのアイコン。app_id は `io.github.cbtks.Rviewer` で、`.desktop` の `StartupWMClass` と揃える。
   - 保存
     - 場所とメニューの切り替えは 1 秒遅らせてまとめて保存する。
     - リソースの変更は、すぐ保存する。
@@ -552,7 +656,9 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
   - push して PR を作成する。
     - 本文は「## 概要」「## 変更内容」「## テスト」の 3 節にする。
     - 最後の PR にだけ `Closes #1` を付ける。
-  - U5 が B なら、節目ごとにこのステップを繰り返す。
+  - U5 の決定 (B) により、PR を 2 つに分ける。
+    - PR 1: 土台と UI 以外 (S3〜S10)。S10 が済んだら、S15 (UI 以外の範囲)、S17、S18 (CLAUDE.md) を済ませてから出す。
+    - PR 2: UI (S11〜S14) と残りのドキュメント。PR 1 のマージ後に `main` から続ける。こちらにだけ `Closes #1` を付ける。
 - ⏸ 利用者確認: push と PR 作成の前に、コミットの一覧と PR 本文の案を見せて承認を得る。
 - 完了条件: PR の URL を進捗ログに書いた。
 
@@ -565,24 +671,26 @@ rviewer にはまだ決まりが無いので、同じ作者の xviewer の流儀
 
 ## リスクと未決事項
 
-- R1. Slint のライセンス
-  - Slint は GPL-3.0、Royalty-free、商用の 3 つから選ぶ形のライセンス。rviewer は MIT。
-  - Royalty-free を使うなら、帰属表示 (`AboutSlint` を画面に出すか、Web ページに表示する) が要る。
-  - どれを選び、どこに帰属表示を出すかは、利用者が決める (S2 で U1-U5 と一緒に確かめる)。
-- R2. Slint の機能の不足。ツリー、分割ペイン、右クリック、MenuBar、app_id、HWND のどれかが 1.19 でできないと、S12 / S14 の作り方が変わる。S2 の試作で先に確かめる。
-- R3. Markdown の出力の差。どのライブラリでも、markdown-it-py と完全には同じにならない。テストは意味が同じ判定に書き直し、書き直した件を記録する (S9)。
+- R1. Slint のライセンス: 決定済み。Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出す (S13)。
+- R2. Slint の機能の不足: S2 の試作で、ツリー、分割ペイン、右クリック、MenuBar、app_id、HWND はすべて作れると確かめた。残るのは、Wayland での app_id の効き目、Windows の実機での動き (メニューの黒い帯、DWM)。S16 で確かめる。
+- R3. Markdown の出力の差: 30 件で行番号は一致した。`<del>`、項目内の改行、`javascript:` のリンクの描き方は違いとして許容する (S9)。
 - R4. Windows の確認。この環境では Windows のクロス ビルドまでしか確かめられない。実機の確認は利用者に頼む (S16)。MSVC と GNU のどちらで配るかは、S16 で決める。
-- R5. Linux のビルドに要るシステムのパッケージ (`libxkbcommon-dev` など) が足りないかもしれない。sudo で入れずに、利用者に知らせる (S3)。
-- R6. 規模。xviewer は本体約 2,700 行とテスト約 170 件。Rust と自作の UI 部品で、それより大きくなる見込み。サブエージェント 1 回で終わらないステップ (S9、S11、S12) は、plans-exec がさらに細かく分けて実行する。
+- R5. Linux のビルドに要るシステムのパッケージ: S2 で、追加のパッケージ無しでビルドできた。
+- R6. 規模。xviewer は本体約 2,700 行とテスト約 170 件。rmemo から写すコード (preview 約 1,850 行、remote と sshconfig と testkit で数千行) が加わる。サブエージェント 1 回で終わらないステップ (S9、S10、S11、S12) は、plans-exec がさらに細かく分けて実行する。
 - R7. ファイル名の文字コード。Linux のファイル名は UTF-8 とは限らない。UTF-8 でない名前は lossy で表示し、開けないことにする (S6)。xviewer とは挙動が違う。
+- R8. rmemo とのコードの二重管理 (U6)。rmemo 側で直した不具合は、rviewer に手で写す必要がある。コピー元の rmemo のコミットを CLAUDE.md に記録して追えるようにする。
+- R9. russh-sftp のエラーの文言。rmemo の `remote::is_dead` は russh-sftp のエラーの文言に頼っている。版を上げるときは確かめ直す (rmemo の CLAUDE.md と同じ注意)。
 
 ## 進捗ログ
 
 <!-- plans-exec が追記する。YYYY-MM-DD S<番号>: <結果・判明したこと> -->
 
 - 2026-12-10 S1: `feature/issue1-rust-rewrite` を main (`3df9088`) から作成し、PLANS.md をコミットした。
+- 2026-12-10 S2: 利用者の指示で、Slint / SSH の実装は rmemo を参照することにした。scratchpad で Slint の試作 (画面なしのテスト 9 件が PASS、Wayland と X11 で実ウィンドウを確認、Windows 向けのクロス ビルドが通った)、rmemo の preview と xviewer の出力の比較 (30 件で行番号が一致)、rmemo の remote の調査 (テスト 141 件が PASS) を行い、結果を「方式」に書いた。U1-U7 と R1 の決定待ち。
+- 2026-12-10 S2: 利用者が U1-U7 と R1 をすべて推奨どおりに決めた。決定に合わせて、スコープと S3〜S14、S19、リスクを直した。
 
 ## 改訂履歴
 
 - 2026-12-10 初版
 - 2026-12-10 利用者が承認
+- 2026-12-10 S2 の結果で改訂。利用者の指示により rmemo を参照することにし、論点 U6 (crate の構成とコードの持ち方) と U7 (フォルダの選択) を足した。決定 (すべて推奨どおり) に合わせて、プロジェクトの流儀、スコープ、S3〜S14 (2 crate のワークスペース、rmemo の preview / remote / sshconfig / testkit / osdep の流用、ウィンドウの位置を保存しない、メニューの印をラベルで表す)、S19 (PR を 2 つに分ける)、リスクを書き直した。
