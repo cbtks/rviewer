@@ -2,7 +2,7 @@
 
 - 状態: 実行中 <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
 - issue: https://github.com/cbtks/rviewer/issues/1
-- ブランチ: `feature/issue1-rust-rewrite`
+- ブランチ: `feature/issue1-rust-rewrite` (PR 1、マージ済み)、`feature/issue1-ui` (PR 2)
 - 作成: 2026-12-10
 
 ## 背景と目的
@@ -523,7 +523,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - `~/.ssh` と本物の ssh-agent に触れない (rmemo の CLAUDE.md と同じ決まり)。
 - 完了条件: `cargo test -p rviewer-core --features testkit remote` と `cargo test -p rviewer-core sshconfig::` が PASS。`make check-windows` が通る。
 
-### S11. UI のモデル層 (状態機械)  [ ] 未着手
+### S11. UI のモデル層 (状態機械)  [~] 実行中
 - 担当: general-purpose
 - 依存: S5、S7、S9、S10
 - 対象: `crates/rviewer-core/src/model/` (Slint に依存しない)
@@ -704,6 +704,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S18 (PR 1 の分): CLAUDE.md を今の実装に合わせた (モジュールの表、守ること、環境変数、rmemo からコピーしたコードの表)。rviewer crate の rmemo 由来のファイルに、コピー元の先頭のコメントを足した。
 - 2026-12-10 S9: 利用者が、text モードで HTML に見える行が段落とつながる場合の違いを、違いとして許容すると決めた。
 - 2026-12-10 S19 (PR 1): 利用者が push と PR 1 の作成を承認した。PR 1: https://github.com/cbtks/rviewer/pull/2 。PR 2 (UI) は、PR 1 のマージ後に `main` から続ける。
+- 2026-12-10 S19 (PR 1): PR #2 がマージされた (`15f8382`)。PR 2 用に `feature/issue1-ui` を `main` から作った。
 
 ## 改訂履歴
 
