@@ -16,18 +16,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
+use rviewer_core::backends::View;
 use rviewer_core::config::{Config, Resource, ResourceType};
-use rviewer_core::model::{Input, Job, SystemBackend};
-use rviewer_core::opener::Launcher;
+use rviewer_core::model::{Backend, Command as Cmd, Input, Job, SystemBackend};
+use rviewer_core::opener::{Launcher, OpenOptions, OpenedWith};
 use rviewer_core::osdep::{Env, Os};
-use rviewer_core::proc::BackendError;
+use rviewer_core::proc::{BackendError, Failure};
 use slint::ComponentHandle;
 use slint::Model;
 use slint::platform::{PointerEventButton, WindowEvent};
 
 use crate::clipboard::Clip;
 use crate::dialogs::{FolderPicker, PickDone};
-use crate::shell::{Deps, Handle, Shell};
+use crate::shell::{APPEARANCE_POLL, Deps, Handle, Shell, SystemDark};
 use crate::{Dlg, MainWindow};
 
 /// 実際に何も起動せず、呼ばれた内容を覚える `Launcher`。
@@ -81,6 +82,59 @@ impl FolderPicker for FakePicker {
     }
 }
 
+/// 差し替えられる OS の明暗 (`None` は判定できない状態)。
+#[derive(Clone)]
+struct FakeSystem(Arc<Mutex<Option<bool>>>);
+
+impl FakeSystem {
+    fn as_fn(&self) -> SystemDark {
+        let v = self.0.clone();
+        Arc::new(move || *v.lock().unwrap())
+    }
+    fn set(&self, v: Option<bool>) {
+        *self.0.lock().unwrap() = v;
+    }
+}
+
+/// `close_all` が呼ばれたことを覚える `Backend`。ほかは本物の `SystemBackend` に任せる。
+struct LogBackend {
+    inner: SystemBackend,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Backend for LogBackend {
+    fn make_view(&self, res: &Resource, branch: &str) -> Result<Arc<dyn View>, BackendError> {
+        self.inner.make_view(res, branch)
+    }
+    fn branches(&self, url: &str) -> Result<Vec<String>, BackendError> {
+        self.inner.branches(url)
+    }
+    fn refresh_git(&self, url: &str, branch: &str) -> Result<(), BackendError> {
+        self.inner.refresh_git(url, branch)
+    }
+    fn open_file(
+        &self,
+        view: &dyn View,
+        rel: &str,
+        options: &OpenOptions,
+    ) -> Result<OpenedWith, Failure> {
+        self.inner.open_file(view, rel, options)
+    }
+    fn set_password(&self, res_id: &str, password: &str) {
+        self.inner.set_password(res_id, password);
+    }
+    fn accept_host_key(&self, res_id: &str, fingerprint: &str) {
+        self.inner.accept_host_key(res_id, fingerprint);
+    }
+    fn drop_resource(&self, res_id: &str) {
+        self.inner.drop_resource(res_id);
+    }
+    fn close_all(&self) {
+        self.log.lock().unwrap().push("close_all".to_owned());
+        self.inner.close_all();
+    }
+}
+
 /// 画面なしのバックエンドを入れる。スレッドごとに 1 回 (テストは別スレッドで動く)。
 /// `software` の描画器を持つので、`take_snapshot` でスナップショットも撮れる。
 fn init_platform() {
@@ -107,12 +161,27 @@ struct T {
     copied: Rc<RefCell<Vec<String>>>,
     launcher: Arc<FakeLauncher>,
     picker: Rc<FakePicker>,
+    sys: FakeSystem,
+    probes: Rc<RefCell<VecDeque<SystemDark>>>,
+    backend_log: Arc<Mutex<Vec<String>>>,
+    /// `Deps::clock` が返す時刻 (ミリ秒)。`advance` で進める。
+    clock: Rc<std::cell::Cell<u64>>,
 }
 
 impl T {
     /// `resources` を入れた設定で起動する。`prepare` はリソースを作るのに一時ディレクトリを使うため。
     fn new(prepare: impl FnOnce(&Path) -> Vec<Resource>) -> T {
+        T::with(prepare, |_| {}, Some(false))
+    }
+
+    /// `new` に、設定の調整 (`tweak`) と、OS の明暗の初期値 (`system`。`None` は判定できない) を足したもの。
+    fn with(
+        prepare: impl FnOnce(&Path) -> Vec<Resource>,
+        tweak: impl FnOnce(&mut Config),
+        system: Option<bool>,
+    ) -> T {
         init_platform();
+        let backend_log: Arc<Mutex<Vec<String>>> = Arc::default();
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
@@ -122,8 +191,18 @@ impl T {
         for r in prepare(tmp.path()) {
             cfg.add(r);
         }
+        tweak(&mut cfg);
+        let has_geometry = !cfg.geometry.is_empty();
         let launcher = Arc::new(FakeLauncher::default());
-        let backend = Arc::new(SystemBackend::with(Os::Linux, env, launcher.clone()));
+        let backend = Arc::new(LogBackend {
+            inner: SystemBackend::with(Os::Linux, env, launcher.clone()),
+            log: backend_log.clone(),
+        });
+        let sys = FakeSystem(Arc::new(Mutex::new(system)));
+        let probes: Rc<RefCell<VecDeque<SystemDark>>> = Rc::default();
+        let probes_for_deps = probes.clone();
+        let clock: Rc<std::cell::Cell<u64>> = Rc::default();
+        let clock_for_deps = clock.clone();
         let ui = MainWindow::new().unwrap();
         let jobs: Rc<RefCell<VecDeque<Job>>> = Rc::default();
         let copied: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -136,13 +215,17 @@ impl T {
             Deps {
                 clipboard: Box::new(MemClip(copied.clone())),
                 runner: Box::new(move |job| queue.borrow_mut().push_back(job)),
-                system_dark: Box::new(|| Some(false)),
+                system_dark: sys.as_fn(),
+                probe_runner: Box::new(move |f| probes_for_deps.borrow_mut().push_back(f)),
+                clock: Box::new(move || clock_for_deps.get()),
                 picker: picker.clone(),
                 os: Os::Linux,
                 env: Env::new(&home_for_deps),
             },
         );
-        ui.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+        if !has_geometry {
+            ui.window().set_size(slint::LogicalSize::new(900.0, 600.0));
+        }
         ui.show().unwrap();
         crate::shell::focus_initial(&ui);
         T {
@@ -153,7 +236,31 @@ impl T {
             copied,
             launcher,
             picker,
+            sys,
+            probes,
+            backend_log,
+            clock,
         }
+    }
+
+    /// 別スレッドで行うはずの明暗の判定を、ここで実行して結果を戻す。何回行ったかを返す。
+    fn run_probes(&self) -> usize {
+        let mut n = 0;
+        loop {
+            let f = self.probes.borrow_mut().pop_front();
+            let Some(f) = f else { break };
+            let dark = f();
+            self.shell.borrow_mut().system_dark_probed(dark);
+            n += 1;
+        }
+        n
+    }
+
+    /// 時計を進めて、タイマーを動かす。
+    fn advance(&self, d: Duration) {
+        self.clock.set(self.clock.get() + d.as_millis() as u64);
+        i_slint_backend_testing::mock_elapsed_time(d);
+        slint::platform::update_timers_and_animations();
     }
 
     /// 仕事を順に実行して、結果をアプリに戻す (新しい仕事が出れば、それも)。
@@ -517,6 +624,229 @@ fn quit_saves_size_and_sash_and_close_button_quits() {
         "{}",
         t.config_json()
     );
+}
+
+// ---------------------------------------------------------------- 外観とウィンドウ
+
+fn rgb(c: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+fn set_appearance(t: &T, v: &str) {
+    t.shell
+        .borrow_mut()
+        .dispatch(Input::Command(Cmd::SetAppearance(v.into())));
+}
+
+/// 外観が dark の設定で起動すると、最初からダークの配色。判定は呼ばれない (xviewer の test_appearance_dark_at_start)。
+#[test]
+fn dark_at_start() {
+    let t = T::with(
+        |_| Vec::new(),
+        |c| c.appearance = "dark".into(),
+        Some(false),
+    );
+    assert!(t.ui.get_dark());
+    assert_eq!(
+        t.ui.global::<crate::Pal>().get_bg(),
+        rgb(rviewer_core::appearance::palette(true).bg)
+    );
+}
+
+/// メニューからの切り替え。light にすればライトの配色になり、保存の予約が入る (test_set_appearance_light、
+/// test_appearance_menu)。
+#[test]
+fn menu_switches_appearance_and_saves_later() {
+    let t = T::with(|_| Vec::new(), |c| c.appearance = "dark".into(), Some(true));
+    assert!(t.ui.get_dark());
+    set_appearance(&t, "light");
+    assert!(!t.ui.get_dark());
+    assert_eq!(
+        t.ui.global::<crate::Pal>().get_bg(),
+        rgb(rviewer_core::appearance::palette(false).bg)
+    );
+    set_appearance(&t, "dark");
+    assert!(t.ui.get_dark());
+    // 保存は 1 秒後 (すぐには書かない)
+    assert!(!t.config_json().contains("\"appearance\": \"dark\""));
+    t.advance(Duration::from_millis(900));
+    assert!(!t.config_json().contains("\"appearance\": \"dark\""));
+    t.advance(Duration::from_millis(200));
+    assert!(
+        t.config_json().contains("\"appearance\": \"dark\""),
+        "{}",
+        t.config_json()
+    );
+    // メニューのラジオ印も追従する
+    let m = t.ui.get_menu_appearance();
+    let titles: Vec<String> = (0..3)
+        .map(|i| m.row_data(i).unwrap().title.to_string())
+        .collect();
+    assert!(
+        titles.iter().filter(|s| s.contains('●')).count() == 1,
+        "{titles:?}"
+    );
+}
+
+/// system のとき、2 秒ごとに判定して、変われば配色が変わる。判定は UI スレッドで呼ばれず、
+/// 結果が戻るまで配色は変わらない (test_follow_system_appearance)。
+#[test]
+fn follows_system_every_two_seconds() {
+    let t = T::with(|_| Vec::new(), |_| {}, Some(false));
+    assert!(!t.ui.get_dark());
+    assert_eq!(t.probes.borrow().len(), 0);
+    t.sys.set(Some(true));
+    t.advance(APPEARANCE_POLL - Duration::from_millis(100));
+    assert_eq!(t.probes.borrow().len(), 0, "2 秒たつまで調べない");
+    t.advance(Duration::from_millis(100));
+    assert_eq!(t.probes.borrow().len(), 1);
+    assert!(!t.ui.get_dark(), "判定の結果が戻るまでは変わらない");
+    // 判定の途中に次の周期が来ても、重ねて始めない
+    t.advance(APPEARANCE_POLL);
+    assert_eq!(t.probes.borrow().len(), 1);
+    assert_eq!(t.run_probes(), 1);
+    assert!(t.ui.get_dark());
+    // 戻る (次の周期)
+    t.sys.set(Some(false));
+    t.advance(APPEARANCE_POLL);
+    t.run_probes();
+    assert!(!t.ui.get_dark());
+    // 外観を固定すると追従しない (調べもしない)
+    set_appearance(&t, "light");
+    t.sys.set(Some(true));
+    t.advance(APPEARANCE_POLL * 2);
+    assert_eq!(t.run_probes(), 0);
+    assert!(!t.ui.get_dark());
+    // 判定の結果が来ても、固定なら変えない
+    t.shell.borrow_mut().system_dark_probed(Some(true));
+    assert!(!t.ui.get_dark());
+}
+
+/// 追従中に判定が失敗 (None) しても、今の外観を保つ (test_system_check_failure_keeps_appearance)。
+#[test]
+fn failed_probe_keeps_appearance() {
+    let t = T::with(|_| Vec::new(), |_| {}, Some(true));
+    assert!(t.ui.get_dark());
+    t.sys.set(None);
+    t.advance(APPEARANCE_POLL);
+    t.run_probes();
+    assert!(t.ui.get_dark());
+    t.shell.borrow_mut().system_dark_probed(None);
+    assert!(t.ui.get_dark());
+}
+
+/// 起動時に判定できなければ、ライトで始め、あとの判定で追従する。
+#[test]
+fn unknown_at_start_then_follows() {
+    let t = T::with(|_| Vec::new(), |_| {}, None);
+    assert!(!t.ui.get_dark());
+    t.sys.set(Some(true));
+    t.advance(APPEARANCE_POLL);
+    t.run_probes();
+    assert!(t.ui.get_dark());
+}
+
+/// 「システムに合わせる」を選んでも判定を待たない。最後に取れた値で先に切り替え、すぐ別スレッドで
+/// 調べ直す (test_choose_system_does_not_block)。固定のあいだに OS が変わっていても、結果が戻れば追従する。
+#[test]
+fn choosing_system_does_not_block() {
+    let t = T::with(
+        |_| Vec::new(),
+        |c| c.appearance = "light".into(),
+        Some(true),
+    );
+    assert!(!t.ui.get_dark());
+    set_appearance(&t, "system");
+    // 起動時は判定していない (固定だった) ので、値が分からず今の配色 (ライト) のまま。調べ直しは始まっている
+    assert!(!t.ui.get_dark());
+    assert_eq!(t.probes.borrow().len(), 1);
+    t.run_probes();
+    assert!(t.ui.get_dark());
+    // 固定にして、また system にすると、最後に取れた値 (ダーク) ですぐに切り替わる
+    set_appearance(&t, "light");
+    assert!(!t.ui.get_dark());
+    t.sys.set(Some(false));
+    set_appearance(&t, "system");
+    assert!(t.ui.get_dark(), "判定を待たず、最後に取れた値で切り替える");
+    t.run_probes();
+    assert!(!t.ui.get_dark());
+}
+
+/// Windows 以外ではタイトル バーの処理は何もしない (test_title_bar_dark_noop_off_windows)。
+#[cfg(not(windows))]
+#[test]
+fn title_bar_is_noop_off_windows() {
+    let t = T::new(|_| Vec::new());
+    assert!(!crate::winos::apply_chrome(t.ui.window(), Some(true), true));
+    assert!(!t.shell.borrow().apply_chrome());
+}
+
+/// ウィンドウのアイコンが設定されている (test_wm_class_and_icon の、アイコンの件)。
+#[test]
+fn window_has_icon() {
+    let t = T::new(|_| Vec::new());
+    let size = t.ui.get_app_icon().size();
+    assert!(size.width >= 16 && size.height >= 16, "{size:?}");
+}
+
+/// 起動時に、保存した大きさと分割の位置が戻る。無ければ既定 (1000x650)。位置は扱わない。
+#[test]
+fn restores_size_and_sash_at_start() {
+    let t = T::with(
+        |_| Vec::new(),
+        |c| {
+            c.geometry = "812x500".into();
+            c.sash = 333;
+        },
+        Some(false),
+    );
+    let s =
+        t.ui.window()
+            .size()
+            .to_logical(t.ui.window().scale_factor());
+    assert_eq!((s.width, s.height), (812.0, 500.0));
+    assert_eq!(t.ui.get_split_pos(), 333.0);
+    // 保存が無ければ既定 (1000x650)
+    assert_eq!(crate::session::DEFAULT_SIZE, (1000.0, 650.0));
+    let t = T::with(|_| Vec::new(), |_| {}, Some(false));
+    assert_eq!(t.ui.get_split_pos(), 250.0);
+}
+
+/// 終了 (Ctrl+Q、窓の閉じるボタン) で、SSH の接続を閉じる (`close_all`)。
+#[test]
+fn quit_closes_connections() {
+    let t = T::new(|_| Vec::new());
+    assert!(t.backend_log.lock().unwrap().is_empty());
+    t.key_with_ctrl("q");
+    assert_eq!(*t.backend_log.lock().unwrap(), ["close_all"]);
+    t.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert_eq!(t.backend_log.lock().unwrap().len(), 2);
+}
+
+/// 場所の変更は 1 秒後、リソースの変更はすぐ保存する。
+#[test]
+fn saves_location_later_and_resources_at_once() {
+    let t = T::new(|root| vec![local(&sample_dir(root), "sample")]);
+    t.shell
+        .borrow_mut()
+        .dispatch(Input::Command(Cmd::ToggleHidden));
+    assert!(
+        !t.config_json().contains("show_hidden\": true"),
+        "{}",
+        t.config_json()
+    );
+    t.advance(Duration::from_millis(1100));
+    assert!(
+        t.config_json().contains("\"show_hidden\": true"),
+        "{}",
+        t.config_json()
+    );
+    // リソースの追加はすぐ保存する
+    let dir = t.tmp.path().join("sample");
+    t.shell
+        .borrow_mut()
+        .dispatch(Input::ResourceAdded(local(&dir, "second")));
+    assert!(t.config_json().contains("second"), "{}", t.config_json());
 }
 
 // ---------------------------------------------------------------- 右クリック

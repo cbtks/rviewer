@@ -36,7 +36,7 @@ use crate::dialogs::{self, Active, FolderPicker};
 use crate::keys::to_key;
 use crate::menu::{self, MenuState};
 use crate::session::{DEFAULT_SIZE, format_geometry, parse_geometry};
-use crate::{Dlg, MainWindow, RowData, theme};
+use crate::{Dlg, MainWindow, RowData, theme, winos};
 
 /// 仕事を実行する部品。実際は別スレッドで実行して、結果を UI スレッドに戻す。テストは同期の実行器を使う。
 pub type Runner = Box<dyn Fn(Job)>;
@@ -45,14 +45,37 @@ pub type Runner = Box<dyn Fn(Job)>;
 pub struct Deps {
     pub clipboard: Box<dyn Clip>,
     pub runner: Runner,
-    /// OS の明暗 (判定できなければ `None`)。
-    pub system_dark: Box<dyn Fn() -> Option<bool>>,
+    /// OS の明暗 (判定できなければ `None`)。遅れうるので、起動時の 1 回のほかは UI スレッドで呼ばない。
+    pub system_dark: SystemDark,
+    /// `system_dark` を別スレッドで 1 回呼び、結果を UI スレッドの `Shell::system_dark_probed` に戻す部品。
+    /// テストは呼ぶのを覚えておくだけにして、好きなときに答える。
+    pub probe_runner: ProbeRunner,
     /// 「参照...」のフォルダの選択。
     pub picker: Rc<dyn FolderPicker>,
+    /// 時計 (ミリ秒)。保存の予約の時刻に使う。テストは進める時間を自分で決める。
+    pub clock: Clock,
     /// 入力の検証 (表示名の自動、フォルダの有無) に使う OS とホーム。
     pub os: Os,
     pub env: Env,
 }
+
+/// OS の明暗の判定 (判定できなければ `None`)。
+pub type SystemDark = Arc<dyn Fn() -> Option<bool> + Send + Sync>;
+
+/// 時計 (起動からのミリ秒)。
+pub type Clock = Box<dyn Fn() -> u64>;
+
+/// 実際の時計。
+pub fn real_clock() -> Clock {
+    let epoch = Instant::now();
+    Box::new(move || epoch.elapsed().as_millis() as u64)
+}
+
+/// 明暗の判定を別スレッドで行う部品。
+pub type ProbeRunner = Box<dyn Fn(SystemDark)>;
+
+/// 「システムに合わせる」のときに、OS の明暗を見直す間隔。
+pub const APPEARANCE_POLL: Duration = Duration::from_secs(2);
 
 thread_local! {
     /// 別スレッドの仕事の結果の戻り先 (UI スレッドの `Shell`)。
@@ -67,6 +90,20 @@ pub fn thread_runner() -> Runner {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(shell) = CURRENT.with(|c| c.borrow().upgrade()) {
                     shell.borrow_mut().dispatch(Input::JobDone(result));
+                }
+            });
+        });
+    })
+}
+
+/// 実際の判定の実行器。別スレッドで判定し、結果は `invoke_from_event_loop` で UI スレッドに戻す。
+pub fn thread_probe_runner() -> ProbeRunner {
+    Box::new(|f: SystemDark| {
+        std::thread::spawn(move || {
+            let dark = f();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(shell) = CURRENT.with(|c| c.borrow().upgrade()) {
+                    shell.borrow_mut().system_dark_probed(dark);
                 }
             });
         });
@@ -160,9 +197,18 @@ pub struct Shell {
     res: PaneRows,
     files: PaneRows,
     deps: Deps,
-    epoch: Instant,
     timer: Timer,
     flush_timer: Timer,
+    /// 外観の追従 (2 秒ごと)。
+    appearance_timer: Timer,
+    /// 外観の選択 (system / light / dark)。
+    appearance: String,
+    /// 最後に取れた OS の明暗。まだ分からない、取れなかったときは `None`。
+    system_dark: Option<bool>,
+    /// 判定の途中か (重ねて始めない)。
+    probing: bool,
+    /// いま当てている配色が暗いか。
+    dark: bool,
     me: Weak<RefCell<Shell>>,
     /// 右クリックのメニューの項目 (選ばれた番号から引く)。
     ctx: Option<ContextMenu>,
@@ -185,7 +231,13 @@ impl Shell {
     pub fn install(ui: &MainWindow, cfg: Config, backend: Arc<dyn Backend>, deps: Deps) -> Handle {
         let size = parse_geometry(&cfg.geometry).unwrap_or(DEFAULT_SIZE);
         let sash = cfg.sash;
-        let dark = resolve_dark(&cfg.appearance, (deps.system_dark)());
+        let appearance = cfg.appearance.clone();
+        // 起動時の判定だけは UI スレッドで 1 回待つ (gsettings で数 ms。最初の画面を最初から正しい配色で
+        // 出すため)。以後は別スレッドで調べる。外観が固定のときは判定しない。
+        let system_dark = (appearance == "system")
+            .then(|| (deps.system_dark)())
+            .flatten();
+        let dark = resolve_dark(&appearance, system_dark);
         let app = App::new(cfg, backend);
         let shell = Rc::new(RefCell::new(Shell {
             res: PaneRows::new(app.resource_rows()),
@@ -193,9 +245,13 @@ impl Shell {
             app,
             ui: ui.as_weak(),
             deps,
-            epoch: Instant::now(),
             timer: Timer::default(),
             flush_timer: Timer::default(),
+            appearance_timer: Timer::default(),
+            appearance,
+            system_dark,
+            probing: false,
+            dark,
             me: Weak::new(),
             ctx: None,
             menu: None,
@@ -217,6 +273,8 @@ impl Shell {
                 ui.set_split_pos(sash as f32);
             }
             theme::apply(ui, dark);
+            s.apply_chrome();
+            s.start_following();
             s.refresh_menu();
         }
         CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&shell));
@@ -231,7 +289,7 @@ impl Shell {
     }
 
     fn now(&self) -> u64 {
-        self.epoch.elapsed().as_millis() as u64
+        (self.deps.clock)()
     }
 
     // ================================================================ 入力
@@ -278,6 +336,69 @@ impl Shell {
         }
     }
 
+    // ================================================================ 外観
+    /// 選択と、最後に取れた OS の明暗から、いま当てる明暗を決めて当てる。
+    /// 「システムに合わせる」で OS の明暗がまだ分からないときは、今の配色を保つ。
+    fn apply_resolved(&mut self, ui: &MainWindow) {
+        let dark = match (self.appearance.as_str(), self.system_dark) {
+            ("system", None) => self.dark,
+            (a, sys) => resolve_dark(a, sys),
+        };
+        theme::apply(ui, dark);
+        self.dark = dark;
+        self.apply_chrome();
+    }
+
+    /// 窓の枠 (Windows のタイトルバーなど) に外観を当てる。窓が出る前は何もしないので、出した後にも呼ぶ。
+    /// Windows 以外では何もせず `false`。
+    pub fn apply_chrome(&self) -> bool {
+        let Some(ui) = self.ui.upgrade() else {
+            return false;
+        };
+        let pref = match self.appearance.as_str() {
+            "dark" => Some(true),
+            "light" => Some(false),
+            _ => None,
+        };
+        winos::apply_chrome(ui.window(), pref, self.dark)
+    }
+
+    /// 2 秒ごとの追従を始める。
+    fn start_following(&mut self) {
+        let me = self.me.clone();
+        self.appearance_timer
+            .start(TimerMode::Repeated, APPEARANCE_POLL, move || {
+                if let Some(shell) = me.upgrade() {
+                    let mut s = shell.borrow_mut();
+                    if s.appearance == "system" {
+                        s.probe();
+                    }
+                }
+            });
+    }
+
+    /// OS の明暗の判定を別スレッドで始める (前の判定が終わっていなければ始めない)。
+    fn probe(&mut self) {
+        if self.probing {
+            return;
+        }
+        self.probing = true;
+        (self.deps.probe_runner)(self.deps.system_dark.clone());
+    }
+
+    /// 別スレッドの判定の結果 (UI スレッドで呼ぶ)。判定できなければ今の外観を保つ。
+    pub fn system_dark_probed(&mut self, dark: Option<bool>) {
+        self.probing = false;
+        let Some(dark) = dark else { return };
+        self.system_dark = Some(dark);
+        if self.appearance == "system"
+            && self.dark != dark
+            && let Some(ui) = self.ui.upgrade()
+        {
+            self.apply_resolved(&ui);
+        }
+    }
+
     // ================================================================ 出力
     fn apply(&mut self, upd: Update, defer: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -303,8 +424,13 @@ impl Shell {
         if let Some(l) = &upd.location {
             ui.set_location(l.as_str().into());
         }
-        if let Some(a) = &upd.appearance {
-            theme::apply(&ui, resolve_dark(a, (self.deps.system_dark)()));
+        if let Some(a) = upd.appearance {
+            self.appearance = a;
+            self.apply_resolved(&ui);
+            if self.appearance == "system" {
+                // 最後に取れた値で先に切り替え、すぐに別スレッドで調べ直す (UI スレッドでは待たない)
+                self.probe();
+            }
         }
         if let Some(cm) = upd.context_menu {
             self.ctx = Some(cm);

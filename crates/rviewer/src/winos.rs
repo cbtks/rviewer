@@ -1,6 +1,7 @@
 // コピー元: /home/chiba/git/rmemo/crates/rmemo/src/winos.rs (コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07)。
-// `fit_frame_to_menu` と `hwnd` だけにした (タイトルバーのダーク化などは S14 で足す)。
-//! Windows 専用の仕上げ (メニューバーの分の窓の高さ)。best effort。Windows 以外では何もしない。
+// `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った (エラーの記録は標準エラーへ)。
+//! Windows 専用の仕上げ (メニューバーの分の窓の高さ、タイトルバーと枠の配色、`-h` の出力先)。
+//! best effort。Windows 以外では何もしない。
 
 /// ウィンドウの HWND。取れなければ None (ウィンドウがまだ無い、テストのバックエンドなど)。
 #[cfg(windows)]
@@ -13,6 +14,36 @@ fn hwnd(window: &slint::Window) -> Option<isize> {
             _ => None,
         })
         .flatten()
+}
+
+/// 窓の枠 (タイトルバー、メニューバー、ポップアップのメニュー) の配色を外観に合わせる。
+///
+/// `pref` は外観の選択 (None: システムに合わせる、Some(false): ライト、Some(true): ダーク)。
+/// `dark` は今の外観が暗いか。成功したら true。Windows 以外、窓がまだ無いときは何もせず false。
+///
+/// - タイトルバー: `DWMWA_USE_IMMERSIVE_DARK_MODE` (属性 20、失敗したら 19)。winit の `set_theme` も合わせて呼ぶ。
+/// - ポップアップのメニュー: uxtheme の非公開の関数 (序数 135 `SetPreferredAppMode`、136 `FlushMenuThemes`)。
+/// - メニューバー: Slint の winit バックエンドはメニューバーの配色をシステムに固定するので、muda が窓に付ける
+///   サブクラスの非公開のメッセージ (`MENU_UPDATE_THEME` = 201、lparam は Dark=0 / Light=1) を直接送って
+///   上書きする。muda 0.21.2 の実装に依存する (rmemo と同じ)。
+pub fn apply_chrome(window: &slint::Window, pref: Option<bool>, dark: bool) -> bool {
+    #[cfg(windows)]
+    {
+        win::apply_chrome(window, pref, dark)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, pref, dark);
+        false
+    }
+}
+
+/// `-h` / `-V` の出力を見えるようにする。`windows_subsystem = "windows"` の実行ファイルは標準出力を持たない
+/// ので、親のコンソール (cmd や PowerShell) に付けて、標準出力をそこへ向ける。親のコンソールが無ければ
+/// (エクスプローラーから起動したときなど) 何もしない。Windows 以外では何もしない。
+pub fn attach_parent_console() {
+    #[cfg(windows)]
+    win::attach_parent_console();
 }
 
 /// ネイティブのメニューバーを付けて縮んだクライアント領域を、窓をメニューバーの高さだけ高くして戻す (W2)。
@@ -40,13 +71,119 @@ pub fn fit_frame_to_menu(window: &slint::Window) -> bool {
 #[cfg(windows)]
 mod win {
     use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::Graphics::Gdi::{
+        RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+    };
+    use windows_sys::Win32::System::Console::{
+        ATTACH_PARENT_PROCESS, AttachConsole, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
     use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetMenu, GetWindowLongPtrW, GetWindowRect, IsIconic, IsZoomed,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
+        DrawMenuBar, GWL_EXSTYLE, GWL_STYLE, GetMenu, GetWindowLongPtrW, GetWindowRect, IsIconic,
+        IsZoomed, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos,
     };
 
     use super::hwnd;
+
+    /// muda の `MENU_UPDATE_THEME`。
+    const MUDA_UPDATE_THEME: u32 = 201;
+
+    /// uxtheme.dll の関数を序数で取る。無ければ None。
+    fn uxtheme(ordinal: u16) -> Option<unsafe extern "system" fn() -> isize> {
+        // SAFETY: 文字列は NUL で終わる。序数は GetProcAddress の仕様どおり下位 16 ビットに入れる。
+        unsafe {
+            let lib = LoadLibraryA(c"uxtheme.dll".as_ptr().cast());
+            if lib.is_null() {
+                return None;
+            }
+            GetProcAddress(lib, usize::from(ordinal) as *const u8)
+        }
+    }
+
+    /// `SetPreferredAppMode` (135) と `FlushMenuThemes` (136)。
+    /// 値: AllowDark=1 (システムに従う)、ForceDark=2、ForceLight=3。
+    fn set_preferred_app_mode(pref: Option<bool>) {
+        let mode: i32 = match pref {
+            None => 1,
+            Some(true) => 2,
+            Some(false) => 3,
+        };
+        if let Some(f) = uxtheme(135) {
+            // SAFETY: Windows 10 1903 以降の `int SetPreferredAppMode(int)`。
+            let f: unsafe extern "system" fn(i32) -> i32 = unsafe { std::mem::transmute(f) };
+            // SAFETY: 引数は整数だけ。
+            unsafe { f(mode) };
+        }
+        if let Some(f) = uxtheme(136) {
+            // SAFETY: `void FlushMenuThemes(void)`。
+            unsafe { f() };
+        }
+    }
+
+    /// `AllowDarkModeForWindow` (133)。
+    fn allow_dark_for_window(h: isize, allow: bool) {
+        if let Some(f) = uxtheme(133) {
+            // SAFETY: `BOOL AllowDarkModeForWindow(HWND, BOOL)`。
+            let f: unsafe extern "system" fn(isize, i32) -> i32 = unsafe { std::mem::transmute(f) };
+            // SAFETY: h は生きているウィンドウの HWND。
+            unsafe { f(h, i32::from(allow)) };
+        }
+    }
+
+    pub fn apply_chrome(window: &slint::Window, pref: Option<bool>, dark: bool) -> bool {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::window::Theme;
+        let Some(h) = hwnd(window) else { return false };
+        set_preferred_app_mode(pref);
+        window.with_winit_window(|w| {
+            w.set_theme(pref.map(|d| if d { Theme::Dark } else { Theme::Light }));
+        });
+        let value: i32 = i32::from(dark);
+        let set = |attr: u32| -> i32 {
+            // SAFETY: value はこの呼び出しの間生きている i32 で、サイズは 4 バイト。
+            unsafe { DwmSetWindowAttribute(h as _, attr, (&raw const value).cast(), 4) }
+        };
+        // DWMWA_USE_IMMERSIVE_DARK_MODE は 20 (古い Windows 10 は 19)
+        let ok = set(20) == 0 || set(19) == 0;
+        if !ok {
+            eprintln!("[rviewer] DwmSetWindowAttribute (ダークなタイトルバー) に失敗");
+        }
+        allow_dark_for_window(h, dark);
+        // メニューバー: 0 = Dark、1 = Light (muda の MenuTheme)
+        // SAFETY: h は生きているウィンドウの HWND。メッセージは muda のサブクラスだけが解釈する。
+        unsafe {
+            SendMessageW(h as _, MUDA_UPDATE_THEME, 0, isize::from(!dark));
+            DrawMenuBar(h as _);
+            RedrawWindow(
+                h as _,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW,
+            );
+        }
+        ok
+    }
+
+    /// 親のコンソールに付けて、標準出力と標準エラーを `CONOUT$` に向ける (`attach_parent_console`)。
+    pub fn attach_parent_console() {
+        use std::os::windows::io::IntoRawHandle;
+        // SAFETY: 引数は定数だけ。失敗 (親のコンソールが無い) は 0。
+        if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+            return;
+        }
+        let Ok(con) = std::fs::OpenOptions::new().write(true).open("CONOUT$") else {
+            return;
+        };
+        // 標準出力と標準エラーの両方に使うので、閉じずに持ち続ける。
+        let h = con.into_raw_handle();
+        // SAFETY: h は開いたままの CONOUT$ のハンドル。
+        unsafe {
+            SetStdHandle(STD_OUTPUT_HANDLE, h as _);
+            SetStdHandle(STD_ERROR_HANDLE, h as _);
+        }
+    }
 
     /// メニューバーの有無で変わる、窓の枠の高さの差 (物理 px)。
     fn menu_bar_extra(h: isize) -> Option<i32> {

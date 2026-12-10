@@ -21,7 +21,7 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 
 - 設定の場所は `~/.config/rviewer` (Windows は `%APPDATA%\rviewer`)。テストでも手動の確認でも、実際のものに触れない。xviewer の `~/.config/xviewer` にも触れない。
 - テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、設定はその直下、キャッシュはその下の `cache`、データはその下の `data` になる (xviewer の `XVIEWER_DIR` と同じ)。実際の設定を読み書きするテストを書かない。
-- 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。
+- 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。X11 (`env -u WAYLAND_DISPLAY`) で起動すれば、`xprop` で WM_CLASS を見たり、窓に `WM_DELETE_WINDOW` を送って終了時の保存を確かめたりできる。
 - SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は `remote::testkit` (rmemo から写した、同じプロセスで動くループバックの SSH / SFTP サーバー。feature `testkit`) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
 - 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)。
@@ -90,12 +90,13 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/keys.rs` | Slint のキーを `model::Key` に変える |
 | `src/clipboard.rs` | クリップボード (arboard) |
 | `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
-| `src/winos.rs` | Windows のメニューバーの分の窓の高さ (`fit_frame_to_menu`) |
+| `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`) |
+| `src/cli.rs` | コマンド ライン (`-h` / `--help`、`-V` / `--version`。xviewer と同じく先頭の引数だけを見る) |
 | `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About、エラー)。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
 | `src/tests.rs` | 画面なしのテスト (`i-slint-backend-testing`)。スナップショットは `RVIEWER_SHOTS=<出力先> cargo test -p rviewer snapshots -- --ignored` |
 | `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した) |
 
-外観の追従とウィンドウの仕上げ (S14) はこれから足す。
+外観は、system のとき 2 秒ごとに別スレッドで OS の明暗を調べて追従する (`shell.rs`。判定と時計は `Deps` で差し替える)。
 
 ## `third_party/crossfont`
 

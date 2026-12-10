@@ -23,9 +23,17 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita-crossfont"] }
 
-# Windows の窓の仕上げ (メニューバーの分の窓の高さ)。
+# Windows の窓の仕上げ (メニューバーの分の窓の高さ、タイトルバーの配色、-h の出力先)。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 # 画面を出さずに動かす。renderer-software は、画面なしで描いた画像 (スナップショット) を撮るため。

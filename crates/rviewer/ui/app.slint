@@ -55,6 +55,9 @@ component Tb inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "rviewer";
+    // ウィンドウのアイコン (Rust のテストが読めるよう、画像を property にして Window.icon に結ぶ)
+    out property <image> app-icon: @image-url("../assets/icons/rviewer-256.png");
+    icon: root.app-icon;
     preferred-width: 1000px;
     preferred-height: 650px;
     min-width: 480px;
