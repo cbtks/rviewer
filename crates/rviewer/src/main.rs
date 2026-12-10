@@ -4,11 +4,13 @@
 mod cli;
 mod clipboard;
 mod dialogs;
+mod errlog;
 mod keys;
 mod menu;
 mod session;
 mod shell;
 mod theme;
+mod winit_hook;
 mod winos;
 
 #[cfg(test)]
@@ -26,13 +28,14 @@ use slint::ComponentHandle;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    errlog::install_panic_hook();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match cli::parse(&args) {
         cli::Cli::Run => {}
         cli::Cli::Help => {
             winos::attach_parent_console();
             let path = Config::at(Os::current(), &Env::from_process()).path;
-            println!("{}", cli::help_text(&path));
+            println!("{}", cli::help_text(&path, &errlog::log_path()));
             return Ok(());
         }
         cli::Cli::Version => {
@@ -43,17 +46,29 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let result = run();
     if let Err(e) = &result {
-        eprintln!("[rviewer] 起動に失敗: {e}");
+        errlog::write(&format!("[rviewer] 起動に失敗: {e}"));
     }
     result
 }
 
 fn run() -> Result<(), slint::PlatformError> {
     // 設定の場所は osdep が決める (`RVIEWER_DIR` があればその下)。
+    errlog::debug(|| {
+        format!(
+            "起動: rviewer {} (ログ: {})",
+            env!("CARGO_PKG_VERSION"),
+            errlog::log_path().display()
+        )
+    });
+    errlog::debug(|| "Config の読み込み".into());
     let cfg = Config::at(Os::current(), &Env::from_process()).load();
+    errlog::debug(|| "MainWindow::new の前".into());
     let ui = MainWindow::new()?;
+    errlog::debug(|| "MainWindow::new の後".into());
     // .desktop の StartupWMClass と揃える。ウィンドウを作った後、表示の前に呼ぶ。
     slint::set_xdg_app_id("io.github.cbtks.Rviewer")?;
+    errlog::debug(|| "set_xdg_app_id の後".into());
+    errlog::debug(|| "Shell::install の前".into());
     let handle = shell::Shell::install(
         &ui,
         cfg,
@@ -69,7 +84,12 @@ fn run() -> Result<(), slint::PlatformError> {
             env: Env::from_process(),
         },
     );
+    errlog::debug(|| "Shell::install の後".into());
+    // CapsLock を Ctrl にする設定でも Ctrl として扱う (U10)
+    winit_hook::install(&ui);
+    errlog::debug(|| "show の前".into());
     ui.show()?;
+    errlog::debug(|| "show の後".into());
     shell::focus_initial(&ui);
     #[cfg(windows)]
     {
@@ -79,24 +99,35 @@ fn run() -> Result<(), slint::PlatformError> {
         let shell_weak = Rc::downgrade(&handle);
         let _ = slint::spawn_local(async move {
             use slint::winit_030::WinitWindowAccessor;
+            errlog::debug(|| "spawn_local: winit_window の取得を待つ".into());
             let Some(ui) = weak.upgrade() else { return };
-            if ui.window().winit_window().await.is_err() {
+            if let Err(e) = ui.window().winit_window().await {
+                errlog::debug(|| format!("spawn_local: winit_window の取得に失敗: {e}"));
                 return;
             }
+            errlog::debug(|| "spawn_local: winit_window を取得".into());
             // 窓ができたので、タイトルバーなどに外観を当てる (起動時はまだ窓が無く当てられない)
             if let Some(shell) = shell_weak.upgrade() {
-                shell.borrow().apply_chrome();
+                errlog::debug(|| "apply_chrome の前".into());
+                let r = shell.borrow().apply_chrome();
+                errlog::debug(|| format!("apply_chrome の後: {r}"));
             }
+            errlog::debug(|| "fit_frame_to_menu の前".into());
             let fitted = winos::fit_frame_to_menu(ui.window());
+            errlog::debug(|| format!("fit_frame_to_menu の後: {fitted}"));
             let weak = ui.as_weak();
             slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+                errlog::debug(|| format!("300ms 後 (fitted={fitted})"));
                 if !fitted && let Some(ui) = weak.upgrade() {
-                    winos::fit_frame_to_menu(ui.window());
+                    let r = winos::fit_frame_to_menu(ui.window());
+                    errlog::debug(|| format!("300ms 後の fit_frame_to_menu: {r}"));
                 }
             });
         });
     }
+    errlog::debug(|| "run_event_loop の前".into());
     slint::run_event_loop()?;
+    errlog::debug(|| "run_event_loop の後".into());
     drop(handle);
     Ok(())
 }

@@ -5049,6 +5049,7 @@ name = "rviewer"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "chrono",
  "i-slint-backend-testing",
  "rfd",
  "rviewer-core",

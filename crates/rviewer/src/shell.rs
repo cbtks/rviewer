@@ -85,8 +85,16 @@ thread_local! {
 /// 実際の実行器。別スレッドで `job.run()` し、結果は `invoke_from_event_loop` で UI スレッドに戻す。
 pub fn thread_runner() -> Runner {
     Box::new(|job: Job| {
+        crate::errlog::debug(|| format!("仕事の開始: {job:?}"));
         std::thread::spawn(move || {
             let result = job.run();
+            crate::errlog::debug(|| {
+                format!(
+                    "仕事の終わり: id={} 成功={}",
+                    result.id,
+                    result.outcome.is_ok()
+                )
+            });
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(shell) = CURRENT.with(|c| c.borrow().upgrade()) {
                     shell.borrow_mut().dispatch(Input::JobDone(result));
@@ -101,6 +109,7 @@ pub fn thread_probe_runner() -> ProbeRunner {
     Box::new(|f: SystemDark| {
         std::thread::spawn(move || {
             let dark = f();
+            crate::errlog::debug(|| format!("外観の判定の結果: {dark:?}"));
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(shell) = CURRENT.with(|c| c.borrow().upgrade()) {
                     shell.borrow_mut().system_dark_probed(dark);
@@ -237,6 +246,7 @@ impl Shell {
         let system_dark = (appearance == "system")
             .then(|| (deps.system_dark)())
             .flatten();
+        crate::errlog::debug(|| format!("起動時の外観の判定: {appearance} -> {system_dark:?}"));
         let dark = resolve_dark(&appearance, system_dark);
         let app = App::new(cfg, backend);
         let shell = Rc::new(RefCell::new(Shell {
@@ -295,6 +305,12 @@ impl Shell {
     // ================================================================ 入力
     /// 入力を `App` に渡して、結果を画面に映す。時計も先に進める。
     pub fn dispatch(&mut self, input: Input) {
+        crate::errlog::debug(|| {
+            format!(
+                "dispatch: {}",
+                crate::errlog::variant_name(&format!("{input:?}"))
+            )
+        });
         // クリック系から出た `Replace` は後回しにする (ダブルクリックを取りこぼさないため)。
         let defer = matches!(
             input,

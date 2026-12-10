@@ -23,11 +23,12 @@ pub fn parse<S: AsRef<str>>(args: &[S]) -> Cli {
     }
 }
 
-/// `-h` の文章 (設定ファイルのパスを含む)。
-pub fn help_text(config_path: &Path) -> String {
+/// `-h` の文章 (設定ファイルとエラーログのパス、`RVIEWER_DEBUG=1` の説明を含む)。
+pub fn help_text(config_path: &Path, log_path: &Path) -> String {
     format!(
-        "使い方: rviewer [-h | --help] [-V | --version]\n設定ファイル: {}",
-        config_path.display()
+        "使い方: rviewer [-h | --help] [-V | --version]\n設定ファイル: {}\nエラーログ: {}\n環境変数 RVIEWER_DEBUG=1 で、起動の段階などの詳しい記録もエラーログに書く",
+        config_path.display(),
+        log_path.display()
     )
 }
 
@@ -55,9 +56,14 @@ mod tests {
 
     #[test]
     fn help_has_config_path_and_version_has_number() {
-        let h = help_text(Path::new("/x/rviewer/config.json"));
+        let h = help_text(
+            Path::new("/x/rviewer/config.json"),
+            Path::new("/x/rviewer/data/error.log"),
+        );
         assert!(h.starts_with("使い方: "), "{h}");
         assert!(h.contains("設定ファイル: /x/rviewer/config.json"), "{h}");
+        assert!(h.contains("エラーログ: /x/rviewer/data/error.log"), "{h}");
+        assert!(h.contains("RVIEWER_DEBUG=1"), "{h}");
         assert_eq!(
             version_text(),
             format!("rviewer {}", env!("CARGO_PKG_VERSION"))

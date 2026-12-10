@@ -712,6 +712,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S15: テスト全件 (rviewer 45 件、core 363 件)、`make lint`、`make check-windows` が通った。
 - 2026-12-10 S16: 確認の一覧を `docs/issue/1/CHECKLIST.md` に作った (Ubuntu 17 項目、Windows 8 項目)。Windows 向けの release の exe をクロス ビルドした (`target/x86_64-pc-windows-gnu/release/rviewer.exe`、約 46 MB、Windows に標準の DLL だけを使う)。マウスとキーを実窓に送る道具がこの環境に無いので、Ubuntu の操作の確認も利用者に頼む。
 - 2026-12-10 S16 (1 回目の結果): 利用者が CHECKLIST.md に記入した。Ubuntu は U10、U14 以外の 15 項目が OK。U10: CapsLock を Ctrl にしていると CapsLock+Q で終了できない (本当の Ctrl+Q、メニュー、閉じるボタンと、大きさの保存は OK)。rmemo の `winit_hook` の ModifiersChanged の処理を写して直す。U14: `RVIEWER_DIR` に known_hosts ができない。書く場所は `config_dir()/known_hosts` で正しいので、試したホストが `~/.ssh/known_hosts` に載っていて確認が出なかった可能性がある (利用者に確認中)。W1: Windows では窓が黒いまま何も操作できない (クロス ビルドの exe も Windows でビルドした exe も同じ)。W2〜W8 は確かめられていない。Ubuntu 側では原因が分からないので、rmemo に倣ってエラーログ (`error.log`、パニックのフック、`RVIEWER_DEBUG=1` で起動の段階を記録) を足し、利用者に実機で記録を取ってもらう。
+- 2026-12-10 S16: U10 の修正 (`winit_hook.rs`、rmemo から写した) と、エラーログ (`errlog.rs`、rmemo から写した。パニックのフック、`RVIEWER_DEBUG=1` で起動の段階、Input の種類、仕事、外観の判定、Windows の API の戻り値) を足した (rviewer 53 件)。Linux で error.log に起動の段階が書かれることを確かめた。Windows 向けの release の exe を作り直し、利用者に記録を取ってもらう。
 
 ## 改訂履歴
 

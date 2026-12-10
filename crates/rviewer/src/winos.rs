@@ -114,11 +114,15 @@ mod win {
             // SAFETY: Windows 10 1903 以降の `int SetPreferredAppMode(int)`。
             let f: unsafe extern "system" fn(i32) -> i32 = unsafe { std::mem::transmute(f) };
             // SAFETY: 引数は整数だけ。
-            unsafe { f(mode) };
+            let r = unsafe { f(mode) };
+            crate::errlog::debug(|| format!("winos: SetPreferredAppMode({mode}) -> {r}"));
+        } else {
+            crate::errlog::debug(|| "winos: uxtheme 135 (SetPreferredAppMode) が無い".into());
         }
         if let Some(f) = uxtheme(136) {
             // SAFETY: `void FlushMenuThemes(void)`。
             unsafe { f() };
+            crate::errlog::debug(|| "winos: FlushMenuThemes を呼んだ".into());
         }
     }
 
@@ -128,14 +132,21 @@ mod win {
             // SAFETY: `BOOL AllowDarkModeForWindow(HWND, BOOL)`。
             let f: unsafe extern "system" fn(isize, i32) -> i32 = unsafe { std::mem::transmute(f) };
             // SAFETY: h は生きているウィンドウの HWND。
-            unsafe { f(h, i32::from(allow)) };
+            let r = unsafe { f(h, i32::from(allow)) };
+            crate::errlog::debug(|| format!("winos: AllowDarkModeForWindow({allow}) -> {r}"));
         }
     }
 
     pub fn apply_chrome(window: &slint::Window, pref: Option<bool>, dark: bool) -> bool {
         use slint::winit_030::WinitWindowAccessor;
         use slint::winit_030::winit::window::Theme;
-        let Some(h) = hwnd(window) else { return false };
+        let Some(h) = hwnd(window) else {
+            crate::errlog::debug(|| "winos::apply_chrome: HWND が無い".into());
+            return false;
+        };
+        crate::errlog::debug(|| {
+            format!("winos::apply_chrome: hwnd={h:#x} pref={pref:?} dark={dark}")
+        });
         set_preferred_app_mode(pref);
         window.with_winit_window(|w| {
             w.set_theme(pref.map(|d| if d { Theme::Dark } else { Theme::Light }));
@@ -146,23 +157,31 @@ mod win {
             unsafe { DwmSetWindowAttribute(h as _, attr, (&raw const value).cast(), 4) }
         };
         // DWMWA_USE_IMMERSIVE_DARK_MODE は 20 (古い Windows 10 は 19)
-        let ok = set(20) == 0 || set(19) == 0;
+        let r20 = set(20);
+        let r19 = if r20 == 0 { 0 } else { set(19) };
+        crate::errlog::debug(|| format!("winos: DwmSetWindowAttribute 20={r20:#x} 19={r19:#x}"));
+        let ok = r20 == 0 || r19 == 0;
         if !ok {
-            eprintln!("[rviewer] DwmSetWindowAttribute (ダークなタイトルバー) に失敗");
+            crate::errlog::write("[rviewer] DwmSetWindowAttribute (ダークなタイトルバー) に失敗");
         }
         allow_dark_for_window(h, dark);
         // メニューバー: 0 = Dark、1 = Light (muda の MenuTheme)
         // SAFETY: h は生きているウィンドウの HWND。メッセージは muda のサブクラスだけが解釈する。
-        unsafe {
-            SendMessageW(h as _, MUDA_UPDATE_THEME, 0, isize::from(!dark));
-            DrawMenuBar(h as _);
-            RedrawWindow(
-                h as _,
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW,
-            );
-        }
+        let (sm, dm, rw) = unsafe {
+            (
+                SendMessageW(h as _, MUDA_UPDATE_THEME, 0, isize::from(!dark)),
+                DrawMenuBar(h as _),
+                RedrawWindow(
+                    h as _,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW,
+                ),
+            )
+        };
+        crate::errlog::debug(|| {
+            format!("winos: SendMessageW={sm} DrawMenuBar={dm} RedrawWindow={rw}")
+        });
         ok
     }
 
@@ -207,7 +226,9 @@ mod win {
     }
 
     pub fn fit_frame_to_menu(window: &slint::Window) -> bool {
-        hwnd(window).is_some_and(fit_hwnd_to_menu)
+        let r = hwnd(window).is_some_and(fit_hwnd_to_menu);
+        crate::errlog::debug(|| format!("winos::fit_frame_to_menu -> {r}"));
+        r
     }
 
     /// `fit_frame_to_menu` の本体 (テストのため HWND で受ける)。

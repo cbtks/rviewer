@@ -16,6 +16,8 @@ rviewer-core = { path = "../rviewer-core" }
 slint = { version = "=1.19.1", features = ["unstable-winit-030"] }
 # フォルダの選択 (U7)。Linux は xdg-portal (GTK / Qt には依存しない)。
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# error.log の時刻 (ローカル時刻)。
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 # Wayland の CSD タイトルを fontconfig 経由 (glyph fallback あり) で描くため。
