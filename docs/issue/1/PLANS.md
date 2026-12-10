@@ -710,6 +710,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S13: ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About と `AboutSlint`、エラー) を窓の中の膜で作った。入力の検証は core の `model::form` (6 件)。画面なしのテスト 13 件を足した (rviewer 32 件、core 363 件)。スナップショット (追加ダイアログ、ホスト鍵、About のライトとダーク) をメインが見て確かめた。xviewer との違い: 入力エラーは別のダイアログでなくダイアログ内の赤字、About は別窓でなく膜。「参照...」(rfd) は、ポータルのダイアログが開くところまで確かめた。フォルダを選んで欄に入るところは人の操作が要るので、S16 で確かめる。キーボードだけでの種別のラジオの切り替えは無い (マウスか Tab)。
 - 2026-12-10 S14: 外観の追従 (system のとき 2 秒ごとに別スレッドで判定、判定できなければ保つ。起動時だけ UI スレッドで 1 回読む)、Windows のタイトル バーとメニューのダーク化 (rmemo の `apply_chrome`)、ウィンドウのアイコン、終了時の保存と `close_all`、`-h` / `-V` (Windows は親のコンソールに付けて出す) を作った (rviewer 45 件)。X11 の実窓で、閉じる操作で大きさと分割が config.json に保存され、起動し直すと戻ることを確かめた。`PREFIX` を一時ディレクトリにした `make install` / `make uninstall` が通った。メインが `rviewer -V` / `-h` の出力を確かめた。Windows の実機と、Wayland の実窓での操作は未確認 (S16)。
 - 2026-12-10 S15: テスト全件 (rviewer 45 件、core 363 件)、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S16: 確認の一覧を `docs/issue/1/CHECKLIST.md` に作った (Ubuntu 17 項目、Windows 8 項目)。Windows 向けの release の exe をクロス ビルドした (`target/x86_64-pc-windows-gnu/release/rviewer.exe`、約 46 MB、Windows に標準の DLL だけを使う)。マウスとキーを実窓に送る道具がこの環境に無いので、Ubuntu の操作の確認も利用者に頼む。
 
 ## 改訂履歴
 
