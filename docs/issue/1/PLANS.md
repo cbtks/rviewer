@@ -711,6 +711,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S14: 外観の追従 (system のとき 2 秒ごとに別スレッドで判定、判定できなければ保つ。起動時だけ UI スレッドで 1 回読む)、Windows のタイトル バーとメニューのダーク化 (rmemo の `apply_chrome`)、ウィンドウのアイコン、終了時の保存と `close_all`、`-h` / `-V` (Windows は親のコンソールに付けて出す) を作った (rviewer 45 件)。X11 の実窓で、閉じる操作で大きさと分割が config.json に保存され、起動し直すと戻ることを確かめた。`PREFIX` を一時ディレクトリにした `make install` / `make uninstall` が通った。メインが `rviewer -V` / `-h` の出力を確かめた。Windows の実機と、Wayland の実窓での操作は未確認 (S16)。
 - 2026-12-10 S15: テスト全件 (rviewer 45 件、core 363 件)、`make lint`、`make check-windows` が通った。
 - 2026-12-10 S16: 確認の一覧を `docs/issue/1/CHECKLIST.md` に作った (Ubuntu 17 項目、Windows 8 項目)。Windows 向けの release の exe をクロス ビルドした (`target/x86_64-pc-windows-gnu/release/rviewer.exe`、約 46 MB、Windows に標準の DLL だけを使う)。マウスとキーを実窓に送る道具がこの環境に無いので、Ubuntu の操作の確認も利用者に頼む。
+- 2026-12-10 S16 (1 回目の結果): 利用者が CHECKLIST.md に記入した。Ubuntu は U10、U14 以外の 15 項目が OK。U10: CapsLock を Ctrl にしていると CapsLock+Q で終了できない (本当の Ctrl+Q、メニュー、閉じるボタンと、大きさの保存は OK)。rmemo の `winit_hook` の ModifiersChanged の処理を写して直す。U14: `RVIEWER_DIR` に known_hosts ができない。書く場所は `config_dir()/known_hosts` で正しいので、試したホストが `~/.ssh/known_hosts` に載っていて確認が出なかった可能性がある (利用者に確認中)。W1: Windows では窓が黒いまま何も操作できない (クロス ビルドの exe も Windows でビルドした exe も同じ)。W2〜W8 は確かめられていない。Ubuntu 側では原因が分からないので、rmemo に倣ってエラーログ (`error.log`、パニックのフック、`RVIEWER_DEBUG=1` で起動の段階を記録) を足し、利用者に実機で記録を取ってもらう。
 
 ## 改訂履歴
 
