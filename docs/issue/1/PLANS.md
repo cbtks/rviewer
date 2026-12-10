@@ -523,7 +523,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - `~/.ssh` と本物の ssh-agent に触れない (rmemo の CLAUDE.md と同じ決まり)。
 - 完了条件: `cargo test -p rviewer-core --features testkit remote` と `cargo test -p rviewer-core sshconfig::` が PASS。`make check-windows` が通る。
 
-### S11. UI のモデル層 (状態機械)  [~] 実行中
+### S11. UI のモデル層 (状態機械)  [x] 完了
 - 担当: general-purpose
 - 依存: S5、S7、S9、S10
 - 対象: `crates/rviewer-core/src/model/` (Slint に依存しない)
@@ -550,7 +550,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - git は `file://`、ssh は偽の View を使う。
 - 完了条件: `cargo test -p rviewer-core model::` が PASS。
 
-### S12. UI (Slint): メイン ウィンドウ  [ ] 未着手
+### S12. UI (Slint): メイン ウィンドウ  [~] 実行中
 - 担当: general-purpose
 - 依存: S11
 - 対象: `crates/rviewer/ui/*.slint`、`crates/rviewer/src/`
@@ -705,6 +705,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S9: 利用者が、text モードで HTML に見える行が段落とつながる場合の違いを、違いとして許容すると決めた。
 - 2026-12-10 S19 (PR 1): 利用者が push と PR 1 の作成を承認した。PR 1: https://github.com/cbtks/rviewer/pull/2 。PR 2 (UI) は、PR 1 のマージ後に `main` から続ける。
 - 2026-12-10 S19 (PR 1): PR #2 がマージされた (`15f8382`)。PR 2 用に `feature/issue1-ui` を `main` から作った。
+- 2026-12-10 S11: `rviewer-core::model` (汎用の平らなツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` トレイト、状態機械 `App`) を作った (53 件)。入力 `Input` を受けて `Update` (行の差分 `Patch` / `Replace`、ステータス、待ち、要求、別スレッドの仕事、保存) を返す。時計は `advance(now_ms)` で知らせる。xviewer の test_gui.py の状態遷移の件 (#14 の 5 件、#16 の 8 件、F5 など) を移し、外観・WM_CLASS・メニューの見た目の件は S12〜S14 に回した。U4 で xviewer と変えた動き: 何も選んでいないときの ↑↓ は端を選ぶ、Home / End / PageUp / PageDown を足した、リソース行のダブルクリックは何もしない、「...」と「(読めません)」は選べない、→ は閉じていて子があるときだけ開く、パスワードの文言から「鍵のパスフレーズ」を外した、リソースの削除でも SSH の接続とパスワードを捨てる。テスト全件 (core 357 件)、`make lint`、`make check-windows` が通った。
 
 ## 改訂履歴
 
