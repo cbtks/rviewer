@@ -10,6 +10,7 @@
 
 pub mod app;
 pub mod files;
+pub mod form;
 pub mod job;
 pub mod keys;
 pub mod resources;
@@ -19,6 +20,7 @@ pub use app::{
     App, AskId, Command, ContextItem, ContextMenu, Input, Pane, Request, SAVE_DELAY_MS, Status,
     Update,
 };
+pub use form::{Check, ResourceForm, check as check_form, url_judgement};
 pub use job::{Backend, Job, JobId, JobOutput, JobResult, SystemBackend};
 pub use keys::{Key, KeyCode};
 pub use resources::default_name;

@@ -6,7 +6,8 @@
 //! - 返ってきた `Update` を画面に映す (行の差分、ステータス、待ちカーソル、場所、外観、右クリックのメニュー)。
 //! - `Update.jobs` を別スレッドで実行し、結果を `slint::invoke_from_event_loop` で `Input::JobDone` として戻す。
 //! - `App::next_deadline()` の時刻にタイマーを置き、`App::advance` に時計を渡す (保存の予約)。
-//! - `Update.requests` のうち、クリップボードへのコピーと終了をつなぐ。ダイアログ系は S13 (`TODO(S13)`)。
+//! - `Update.requests` のうち、クリップボードへのコピーと終了をつなぐ。ダイアログ系は窓の中の膜で出し、
+//!   答えを `Input` にして返す (`open_dialog` 以降)。
 //!
 //! # 行の差分と、クリックの中の `set_vec`
 //!
@@ -16,6 +17,7 @@
 //! 取り込むので、行の内容は食い違わない。
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,16 +25,18 @@ use std::time::{Duration, Instant};
 use rviewer_core::appearance::resolve_dark;
 use rviewer_core::config::Config;
 use rviewer_core::model::{
-    App, Backend, Command, ContextItem, ContextMenu, Icon, Input, Job, Pane, Request, Row,
-    RowsChange, Update,
+    App, Backend, Check, Command, ContextItem, ContextMenu, Icon, Input, Job, Pane, Request, Row,
+    RowsChange, Update, check_form, url_judgement,
 };
+use rviewer_core::osdep::{Env, Os};
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::clipboard::Clip;
+use crate::dialogs::{self, Active, FolderPicker};
 use crate::keys::to_key;
 use crate::menu::{self, MenuState};
 use crate::session::{DEFAULT_SIZE, format_geometry, parse_geometry};
-use crate::{MainWindow, RowData, theme};
+use crate::{Dlg, MainWindow, RowData, theme};
 
 /// 仕事を実行する部品。実際は別スレッドで実行して、結果を UI スレッドに戻す。テストは同期の実行器を使う。
 pub type Runner = Box<dyn Fn(Job)>;
@@ -43,6 +47,11 @@ pub struct Deps {
     pub runner: Runner,
     /// OS の明暗 (判定できなければ `None`)。
     pub system_dark: Box<dyn Fn() -> Option<bool>>,
+    /// 「参照...」のフォルダの選択。
+    pub picker: Rc<dyn FolderPicker>,
+    /// 入力の検証 (表示名の自動、フォルダの有無) に使う OS とホーム。
+    pub os: Os,
+    pub env: Env,
 }
 
 thread_local! {
@@ -158,6 +167,15 @@ pub struct Shell {
     /// 右クリックのメニューの項目 (選ばれた番号から引く)。
     ctx: Option<ContextMenu>,
     menu: Option<MenuState>,
+    /// いま出しているダイアログ。
+    dialog: Option<Active>,
+    /// ダイアログを出している間に届いた要求 (閉じたら順に出す)。
+    queued: VecDeque<Request>,
+    /// 「参照...」の通し番号。古い答え (ダイアログを閉じた後など) は捨てる。
+    pick_serial: u64,
+    /// ダイアログの答えとして `App` に渡した入力の記録 (テスト用。`Debug` の文字列)。
+    #[cfg(test)]
+    pub answers: Vec<String>,
 }
 
 pub type Handle = Rc<RefCell<Shell>>;
@@ -181,6 +199,11 @@ impl Shell {
             me: Weak::new(),
             ctx: None,
             menu: None,
+            dialog: None,
+            queued: VecDeque::new(),
+            pick_serial: 0,
+            #[cfg(test)]
+            answers: Vec::new(),
         }));
         {
             let mut s = shell.borrow_mut();
@@ -353,27 +376,188 @@ impl Shell {
                 }
             }
             Request::Quit => self.quit(ui),
-            // エラーは、モデルがステータスにも出している。ダイアログは S13。
-            Request::Error { .. } => {}
-            // TODO(S13): 以降はダイアログを出す。答えを待つ問い合わせは、S12 では取り消しの答えを返して、
-            // モデルの待ち状態を残さない。
-            Request::AskPassword { ask, .. } => {
-                self.dispatch(Input::Password {
-                    ask,
-                    password: None,
+            // ダイアログを出す要求。エラーは、モデルがステータスにも出している。
+            other => self.open_dialog(ui, other),
+        }
+    }
+
+    // ================================================================ ダイアログ
+    /// ダイアログを出す。すでに出していれば、閉じるまで待たせる。
+    fn open_dialog(&mut self, ui: &MainWindow, req: Request) {
+        if self.dialog.is_some() {
+            self.queued.push_back(req);
+            return;
+        }
+        self.dialog = dialogs::present(ui, &req);
+    }
+
+    /// 閉じて、待っている要求があれば次を出す。入力した文字 (パスワード) は消す。
+    fn close_dialog(&mut self, ui: &MainWindow) {
+        self.dialog = None;
+        self.pick_serial += 1;
+        dialogs::clear(ui);
+        match self.app.focus() {
+            Pane::Resources => ui.invoke_focus_res(),
+            Pane::Files => ui.invoke_focus_file(),
+        }
+    }
+
+    /// 閉じたあと、待たせていた要求を出す (答えの処理で新しい要求が出ていれば、その後に)。
+    fn next_queued(&mut self, ui: &MainWindow) {
+        if self.dialog.is_none()
+            && let Some(req) = self.queued.pop_front()
+        {
+            self.open_dialog(ui, req);
+        }
+    }
+
+    /// OK / はい / Enter。
+    fn dialog_accept(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(active) = self.dialog.clone() else {
+            return;
+        };
+        let d = ui.global::<Dlg>();
+        let answer = match active {
+            Active::Resource { orig, confirm } => {
+                let res = if let Some(res) = confirm {
+                    // 「このまま登録しますか?」に はい
+                    res
+                } else {
+                    match check_form(
+                        &dialogs::read_form(&ui),
+                        orig.as_ref().map(|r| r.id.as_str()),
+                        self.deps.os,
+                        &self.deps.env,
+                    ) {
+                        Check::Ok(res) => res,
+                        Check::Invalid(msg) => {
+                            d.set_f_error(msg.into());
+                            return;
+                        }
+                        Check::ConfirmMissing { resource, message } => {
+                            d.set_sub_message(message.into());
+                            d.set_title("確認".into());
+                            self.dialog = Some(Active::Resource {
+                                orig,
+                                confirm: Some(resource),
+                            });
+                            return;
+                        }
+                    }
+                };
+                Some(if orig.is_some() {
+                    Input::ResourceEdited(res)
+                } else {
+                    Input::ResourceAdded(res)
+                })
+            }
+            Active::Remove(id) => Some(Input::RemoveConfirmed(id)),
+            Active::MemoCommand => Some(Input::MemoCommand(d.get_text().into())),
+            Active::Password(ask) => Some(Input::Password {
+                ask,
+                password: Some(d.get_text().into()),
+            }),
+            Active::HostKey(ask) => Some(Input::HostKey { ask, accept: true }),
+            Active::About | Active::Error => None,
+        };
+        self.close_dialog(&ui);
+        if let Some(input) = answer {
+            #[cfg(test)]
+            self.answers.push(format!("{input:?}"));
+            self.dispatch(input);
+        }
+        self.next_queued(&ui);
+    }
+
+    /// キャンセル / いいえ / Esc。
+    fn dialog_cancel(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(active) = self.dialog.clone() else {
+            return;
+        };
+        let answer = match active {
+            // 「このまま登録しますか?」に いいえ: 入力に戻る
+            Active::Resource {
+                orig,
+                confirm: Some(_),
+            } => {
+                let d = ui.global::<Dlg>();
+                d.set_sub_message("".into());
+                d.set_title(
+                    if orig.is_some() {
+                        "リソースの編集"
+                    } else {
+                        "リソースの追加"
+                    }
+                    .into(),
+                );
+                self.dialog = Some(Active::Resource {
+                    orig,
+                    confirm: None,
                 });
+                return;
             }
-            Request::ConfirmHostKey { ask, .. } => {
-                self.dispatch(Input::HostKey { ask, accept: false });
-            }
-            Request::AddResource
-            | Request::EditResource(_)
-            | Request::ConfirmRemove { .. }
-            | Request::AskMemoCommand { .. }
-            | Request::About { .. } => {
-                ui.set_status_text("この操作のダイアログは、まだありません".into());
-                ui.set_status_error(true);
-            }
+            Active::Password(ask) => Some(Input::Password {
+                ask,
+                password: None,
+            }),
+            Active::HostKey(ask) => Some(Input::HostKey { ask, accept: false }),
+            _ => None,
+        };
+        self.close_dialog(&ui);
+        if let Some(input) = answer {
+            #[cfg(test)]
+            self.answers.push(format!("{input:?}"));
+            self.dispatch(input);
+        }
+        self.next_queued(&ui);
+    }
+
+    /// 「参照...」。選び終わるまで、ほかの操作はできない (膜が止める)。
+    fn dialog_browse(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if !matches!(self.dialog, Some(Active::Resource { confirm: None, .. })) {
+            return;
+        }
+        self.pick_serial += 1;
+        let serial = self.pick_serial;
+        let me = self.me.clone();
+        let initial = ui.global::<Dlg>().get_f_path().trim().to_owned();
+        self.deps.picker.pick(
+            initial,
+            Box::new(move |picked| {
+                if let Some(shell) = me.upgrade() {
+                    shell.borrow_mut().folder_picked(serial, picked);
+                }
+            }),
+        );
+    }
+
+    /// 「参照...」の答え。ダイアログがまだ同じ入力のままなら、フォルダの欄に入れる。
+    fn folder_picked(&mut self, serial: u64, picked: Option<String>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if serial != self.pick_serial
+            || !matches!(self.dialog, Some(Active::Resource { confirm: None, .. }))
+        {
+            return;
+        }
+        if let Some(p) = picked {
+            ui.global::<Dlg>().set_f_path(p.into());
+        }
+    }
+
+    fn url_edited(&mut self, url: &str) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<Dlg>().set_f_info(url_judgement(url).into());
+        }
+    }
+
+    /// 要求を直接出す (テスト用。パスワードなど、SSH の接続を使わずに試すため)。
+    #[cfg(test)]
+    pub fn show_request(&mut self, req: Request) {
+        if let Some(ui) = self.ui.upgrade() {
+            self.request(&ui, req);
         }
     }
 
@@ -421,6 +605,10 @@ impl Shell {
     }
 
     fn key(&mut self, ui: &MainWindow, text: &str, ctrl: bool, alt: bool, shift: bool) -> bool {
+        // ダイアログを開いている間は、ツリーにキーを渡さない。
+        if self.dialog.is_some() {
+            return false;
+        }
         let Some(key) = to_key(text, ctrl, alt, shift) else {
             return false;
         };
@@ -527,8 +715,12 @@ fn wire(ui: &MainWindow, shell: &Handle) {
     {
         let s = Rc::downgrade(shell);
         ui.on_menu_activated(move |id| {
+            // ダイアログを開いている間は、メニューも使えない (メニュー バーは膜の外にある)
             if let (Some(s), Some(c)) = (s.upgrade(), menu::command_for(&id)) {
-                s.borrow_mut().dispatch(Input::Command(c));
+                let mut s = s.borrow_mut();
+                if s.dialog.is_none() {
+                    s.dispatch(Input::Command(c));
+                }
             }
         });
     }
@@ -537,6 +729,34 @@ fn wire(ui: &MainWindow, shell: &Handle) {
         ui.on_button(move |name| {
             if let (Some(s), Some(c)) = (s.upgrade(), button_command(&name)) {
                 s.borrow_mut().dispatch(Input::Command(c));
+            }
+        });
+    }
+    // ダイアログの答え
+    {
+        let d = ui.global::<Dlg>();
+        let s = Rc::downgrade(shell);
+        d.on_accept(move || {
+            if let Some(s) = s.upgrade() {
+                s.borrow_mut().dialog_accept();
+            }
+        });
+        let s = Rc::downgrade(shell);
+        d.on_cancel(move || {
+            if let Some(s) = s.upgrade() {
+                s.borrow_mut().dialog_cancel();
+            }
+        });
+        let s = Rc::downgrade(shell);
+        d.on_browse(move || {
+            if let Some(s) = s.upgrade() {
+                s.borrow_mut().dialog_browse();
+            }
+        });
+        let s = Rc::downgrade(shell);
+        d.on_url_edited(move |url| {
+            if let Some(s) = s.upgrade() {
+                s.borrow_mut().url_edited(&url);
             }
         });
     }

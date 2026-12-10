@@ -32,10 +32,11 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 - PR の題は日本語の要約に `(#1)` を付ける。本文は `## 概要` / `## 変更内容` / `## テスト` の 3 節と、末尾の `Closes #<番号>` で作る。計画が `docs/issue/<番号>/PLANS.md` にあると書く。
 - push と PR の作成の前には、利用者の承認を得る。
 - 画面の文言、エラー メッセージ、コメント、ドキュメントは日本語。
+- ダイアログは窓の中の膜で作る。開いている間は、下のツリーやメニューに入力を渡さない。入力欄は `if` の中で `take-focus` により初期フォーカスを取る。
 - ロジックは GUI に依存しない `rviewer-core` に置き、画面なしでテストする。`rviewer` は、状態を Slint に映して、入力を `rviewer-core` に渡す層にする。
 - OS ごとの値 (設定、キャッシュ、データの場所) は `rviewer-core::osdep` に集める。`Os` と `Env` を引数に取る形にして、どちらの OS の動きも Linux 上でテストする。
 - 動きの OS 差は作らない。両方の OS で同じにする。
-- Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (予定。S13)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
+- Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (`ui/dialogs.slint`)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
 - ウィンドウの app_id は `io.github.cbtks.Rviewer`。`slint::set_xdg_app_id` で付け、`data/io.github.cbtks.Rviewer.desktop` の `StartupWMClass` と揃える。変えるときは両方を揃える。
 
 ## 守ること
@@ -70,7 +71,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `opener` | テキストの判定、memo、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
 | `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
 | `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、同期に呼ぶための `remote::hub`、testkit | あり (rmemo から写した。`hub` は rviewer で作った) |
-| `model` | UI の状態機械 | 予定 (S11) |
+| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend`、ダイアログの入力の検証 (`form`) | あり |
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
 
@@ -90,10 +91,11 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/clipboard.rs` | クリップボード (arboard) |
 | `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
 | `src/winos.rs` | Windows のメニューバーの分の窓の高さ (`fit_frame_to_menu`) |
+| `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About、エラー)。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
 | `src/tests.rs` | 画面なしのテスト (`i-slint-backend-testing`)。スナップショットは `RVIEWER_SHOTS=<出力先> cargo test -p rviewer snapshots -- --ignored` |
 | `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した) |
 
-ダイアログ (S13) と外観の追従・ウィンドウの仕上げ (S14) はこれから足す。
+外観の追従とウィンドウの仕上げ (S14) はこれから足す。
 
 ## `third_party/crossfont`
 

@@ -25,9 +25,10 @@ use slint::ComponentHandle;
 use slint::Model;
 use slint::platform::{PointerEventButton, WindowEvent};
 
-use crate::MainWindow;
 use crate::clipboard::Clip;
+use crate::dialogs::{FolderPicker, PickDone};
 use crate::shell::{Deps, Handle, Shell};
+use crate::{Dlg, MainWindow};
 
 /// 実際に何も起動せず、呼ばれた内容を覚える `Launcher`。
 #[derive(Default)]
@@ -68,6 +69,18 @@ impl Clip for MemClip {
     }
 }
 
+/// 「参照...」の偽物。呼ばれた初期の場所と、答えの `done` を覚える (テストが好きなときに答える)。
+#[derive(Default)]
+struct FakePicker {
+    calls: RefCell<Vec<(String, PickDone)>>,
+}
+
+impl FolderPicker for FakePicker {
+    fn pick(&self, initial: String, done: PickDone) {
+        self.calls.borrow_mut().push((initial, done));
+    }
+}
+
 /// 画面なしのバックエンドを入れる。スレッドごとに 1 回 (テストは別スレッドで動く)。
 /// `software` の描画器を持つので、`take_snapshot` でスナップショットも撮れる。
 fn init_platform() {
@@ -93,6 +106,7 @@ struct T {
     jobs: Rc<RefCell<VecDeque<Job>>>,
     copied: Rc<RefCell<Vec<String>>>,
     launcher: Arc<FakeLauncher>,
+    picker: Rc<FakePicker>,
 }
 
 impl T {
@@ -103,6 +117,7 @@ impl T {
         let home = tmp.path().join("home");
         std::fs::create_dir_all(&home).unwrap();
         let env = Env::new(&home).with("RVIEWER_DIR", tmp.path().join("rv").to_str().unwrap());
+        let home_for_deps = home.clone();
         let mut cfg = Config::at(Os::Linux, &env);
         for r in prepare(tmp.path()) {
             cfg.add(r);
@@ -113,6 +128,7 @@ impl T {
         let jobs: Rc<RefCell<VecDeque<Job>>> = Rc::default();
         let copied: Rc<RefCell<Vec<String>>> = Rc::default();
         let queue = jobs.clone();
+        let picker = Rc::new(FakePicker::default());
         let shell = Shell::install(
             &ui,
             cfg,
@@ -121,6 +137,9 @@ impl T {
                 clipboard: Box::new(MemClip(copied.clone())),
                 runner: Box::new(move |job| queue.borrow_mut().push_back(job)),
                 system_dark: Box::new(|| Some(false)),
+                picker: picker.clone(),
+                os: Os::Linux,
+                env: Env::new(&home_for_deps),
             },
         );
         ui.window().set_size(slint::LogicalSize::new(900.0, 600.0));
@@ -133,6 +152,7 @@ impl T {
             jobs,
             copied,
             launcher,
+            picker,
         }
     }
 
@@ -346,9 +366,10 @@ fn keys_go_to_the_model() {
     assert!(t.ui.get_busy());
     t.pump();
     assert!(!t.ui.get_busy());
-    // Ctrl+N は追加ダイアログの要求 (S13 まではステータスで知らせる)
+    // Ctrl+N は追加ダイアログ
     t.key_with_ctrl("n");
-    assert!(t.ui.get_status_error());
+    t.settle();
+    assert_eq!(t.ui.global::<Dlg>().get_kind(), 1);
 }
 
 // ---------------------------------------------------------------- 行の差し替えは後回し
@@ -386,15 +407,17 @@ fn double_click_on_blank_area_of_resources_requests_add() {
     t.click(blank);
     t.click(blank);
     t.settle();
-    // 追加ダイアログは S13。それまでは、ステータスで知らせる (要求がアプリまで届いたことの確認)
-    assert!(t.ui.get_status_error(), "{}", t.ui.get_status_text());
-    // 行の上のダブルクリックは何もしない
-    t.ui.set_status_error(false);
+    // 追加ダイアログが開く
+    assert_eq!(t.ui.global::<Dlg>().get_kind(), 1);
+    // 閉じる。行の上のダブルクリックは何もしない
+    t.key(slint::platform::Key::Escape);
+    t.settle();
+    assert_eq!(t.ui.global::<Dlg>().get_kind(), 0);
     let row = t.row_pos("res-tree", 0, 80.0);
     t.click(row);
     t.click(row);
     t.settle();
-    assert!(!t.ui.get_status_error());
+    assert_eq!(t.ui.global::<Dlg>().get_kind(), 0);
 }
 
 // ---------------------------------------------------------------- 選択行の追従スクロールと PageDown
@@ -518,6 +541,490 @@ fn context_menu_copies_path() {
     assert_eq!(t.copied.borrow().as_slice(), ["b.txt"]);
 }
 
+// ---------------------------------------------------------------- ダイアログ
+
+impl T {
+    fn dlg(&self) -> Dlg<'_> {
+        self.ui.global::<Dlg>()
+    }
+
+    /// 1 文字ずつ打つ (フォーカスのある入力欄に入る)。
+    fn type_text(&self, text: &str) {
+        for c in text.chars() {
+            self.key(c.to_string());
+        }
+        self.settle();
+    }
+
+    fn press(&self, k: slint::platform::Key) {
+        self.key(k);
+        self.settle();
+    }
+
+    /// ダイアログを開く (Ctrl+N)。
+    fn open_add(&self) {
+        self.key_with_ctrl("n");
+        self.settle();
+    }
+
+    fn answers(&self) -> Vec<String> {
+        self.shell.borrow().answers.clone()
+    }
+
+    fn open_dir(&self, name: &str) -> String {
+        let d = self.tmp.path().join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        d.to_string_lossy().into_owned()
+    }
+
+    fn radio(&self, i: usize) -> ElementHandle {
+        ElementHandle::find_by_element_type_name(&self.ui, "Radio")
+            .nth(i)
+            .expect("ラジオが無い")
+    }
+
+    fn click_el(&self, el: &ElementHandle) {
+        let (p, s) = (el.absolute_position(), el.size());
+        self.click((p.x + s.width / 2.0, p.y + s.height / 2.0));
+    }
+}
+
+use slint::platform::Key as K;
+
+#[test]
+fn add_dialog_local_enter_adds_and_returns_focus() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    assert_eq!(t.dlg().get_kind(), 1);
+    assert_eq!(t.dlg().get_title(), "リソースの追加");
+    // 初期フォーカスはフォルダの欄 (そのまま打てる)
+    let dir = t.open_dir("docs");
+    t.type_text(&dir);
+    assert_eq!(t.dlg().get_f_path(), dir);
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    // 表示名は自動 (フォルダの名前)
+    assert_eq!(t.res_texts(), ["docs"]);
+    let json = t.config_json();
+    assert!(json.contains("\"name\": \"docs\""), "{json}");
+    assert!(
+        t.shell.borrow().answers[0].starts_with("ResourceAdded"),
+        "{:?}",
+        t.answers()
+    );
+    // フォーカスはリソース一覧に戻る
+    assert!(t.ui.get_res_focused());
+}
+
+#[test]
+fn escape_and_cancel_button_close_without_answer() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    t.type_text("/tmp/x");
+    t.press(K::Escape);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert!(t.answers().is_empty());
+    assert_eq!(t.res_texts(), Vec::<String>::new());
+    // 開き直すと、前の入力は残らない
+    t.open_add();
+    assert_eq!(t.dlg().get_f_path(), "");
+    // 「キャンセル」ボタン
+    t.dlg().invoke_cancel();
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert!(t.answers().is_empty());
+}
+
+#[test]
+fn keys_do_not_reach_the_tree_while_dialog_is_open() {
+    let t = T::new(|root| {
+        let d = sample_dir(root);
+        vec![local(&d, "a"), local(&d, "b"), local(&d, "c")]
+    });
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    assert_eq!(t.res_selected(), Some(0));
+    t.open_add();
+    // 矢印、F5、Delete、Ctrl+N、Ctrl+Q は、ツリーにもモデルにも届かない
+    t.press(K::DownArrow);
+    t.press(K::DownArrow);
+    t.press(K::F5);
+    t.key_with_ctrl("n");
+    t.key_with_ctrl("q");
+    t.settle();
+    assert_eq!(t.res_selected(), Some(0));
+    assert!(!t.ui.get_busy());
+    assert!(
+        !t.config_json().contains("geometry"),
+        "終了していない: {}",
+        t.config_json()
+    );
+    assert_eq!(t.dlg().get_kind(), 1);
+    // ダイアログの外のクリックも下に届かない (膜が止める)
+    t.click(t.row_pos("res-tree", 2, 80.0));
+    t.settle();
+    assert_eq!(t.res_selected(), Some(0));
+    // メニューも使えない
+    t.ui.invoke_menu_activated(crate::menu::id::REFRESH.into());
+    assert!(!t.ui.get_busy());
+    t.press(K::Escape);
+    // 閉じれば、ツリーのキーが効く
+    t.press(K::DownArrow);
+    assert_eq!(t.res_selected(), Some(1));
+}
+
+#[test]
+fn switching_kind_swaps_fields_and_focus() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    assert_eq!(t.dlg().get_f_type(), 0);
+    // ラジオをクリックして SSH にする。接続先の欄にフォーカスが移る
+    t.click_el(&t.radio(1));
+    t.settle();
+    assert_eq!(t.dlg().get_f_type(), 1);
+    t.type_text("user@srv");
+    assert_eq!(t.dlg().get_f_host(), "user@srv");
+    assert_eq!(t.dlg().get_f_path(), "");
+    // git にする
+    t.click_el(&t.radio(2));
+    t.settle();
+    assert_eq!(t.dlg().get_f_type(), 2);
+    t.type_text("x");
+    assert_eq!(t.dlg().get_f_url(), "x");
+    // ローカルに戻す
+    t.click_el(&t.radio(0));
+    t.settle();
+    assert_eq!(t.dlg().get_f_type(), 0);
+    // 欄の値は種別ごとに残る
+    assert_eq!(t.dlg().get_f_host(), "user@srv");
+    // SSH で登録する (表示名は ホスト:最後のフォルダ)
+    t.click_el(&t.radio(1));
+    t.settle();
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(t.res_texts(), ["user@srv:~"]);
+    let json = t.config_json();
+    assert!(
+        json.contains("\"type\": \"ssh\"") && json.contains("\"host\": \"user@srv\""),
+        "{json}"
+    );
+}
+
+#[test]
+fn validation_errors_keep_dialog_open() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    // フォルダが空
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 1);
+    assert_eq!(t.dlg().get_f_error(), "フォルダを指定してください。");
+    // SSH: 接続先が空
+    t.click_el(&t.radio(1));
+    t.settle();
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_f_error(), "接続先を指定してください。");
+    // ポートが数字でない
+    t.dlg().set_f_host("srv".into());
+    t.dlg().set_f_port("22a".into());
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_f_error(), "ポートは数字で指定してください。");
+    // git: URL が空
+    t.click_el(&t.radio(2));
+    t.settle();
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_f_error(), "URL を指定してください。");
+    assert_eq!(t.dlg().get_kind(), 1);
+    assert!(t.answers().is_empty());
+    // 直せば通る
+    t.type_text("https://github.com/o/repo.git");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    // git の行は、ブランチ読み込み前の目印の行 ("...") を持つ
+    assert_eq!(t.res_texts(), ["repo", "..."]);
+}
+
+#[test]
+fn missing_local_folder_asks_before_registering() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    let missing = t.tmp.path().join("nothing").to_string_lossy().into_owned();
+    t.type_text(&missing);
+    t.press(K::Return);
+    // 確認 (このまま登録しますか?)
+    assert_eq!(t.dlg().get_kind(), 1);
+    let msg = t.dlg().get_sub_message().to_string();
+    assert!(
+        msg.starts_with("フォルダが見つかりません:") && msg.ends_with("このまま登録しますか?"),
+        "{msg}"
+    );
+    // いいえ (Esc): 入力に戻る。入力は残っている
+    t.press(K::Escape);
+    assert_eq!(t.dlg().get_sub_message(), "");
+    assert_eq!(t.dlg().get_kind(), 1);
+    assert_eq!(t.dlg().get_f_path(), missing);
+    assert!(t.answers().is_empty());
+    // もう一度 OK → はい (Enter)
+    t.press(K::Return);
+    assert!(!t.dlg().get_sub_message().is_empty());
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(t.res_texts(), ["nothing"]);
+}
+
+#[test]
+fn git_url_judgement_follows_typing() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    t.click_el(&t.radio(2));
+    t.settle();
+    assert_eq!(t.dlg().get_f_info(), "");
+    t.type_text("https://github.com/o/r");
+    assert_eq!(t.dlg().get_f_info(), "判定: GitHub / https / github.com");
+    t.dlg().set_f_url("".into());
+    t.type_text("git@gitlab.com:g/r.git");
+    assert_eq!(t.dlg().get_f_info(), "判定: GitLab / ssh / gitlab.com");
+}
+
+#[test]
+fn browse_puts_picked_folder_into_field() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    t.type_text("/start");
+    t.dlg().invoke_browse();
+    assert_eq!(t.picker.calls.borrow().len(), 1);
+    assert_eq!(t.picker.calls.borrow()[0].0, "/start");
+    let dir = t.open_dir("picked");
+    let (_, done) = t.picker.calls.borrow_mut().pop().unwrap();
+    done(Some(dir.clone()));
+    assert_eq!(t.dlg().get_f_path(), dir);
+    // 取り消しは欄をそのままにする
+    t.dlg().invoke_browse();
+    let (_, done) = t.picker.calls.borrow_mut().pop().unwrap();
+    done(None);
+    assert_eq!(t.dlg().get_f_path(), dir);
+    // 閉じたあとの答えは捨てる (次のダイアログに入らない)
+    t.dlg().invoke_browse();
+    let (_, late) = t.picker.calls.borrow_mut().pop().unwrap();
+    t.press(K::Escape);
+    t.open_add();
+    late(Some("/late".into()));
+    assert_eq!(t.dlg().get_f_path(), "");
+    t.press(K::Escape);
+}
+
+#[test]
+fn edit_dialog_returns_resource_edited_with_same_id() {
+    let t = T::new(|root| vec![local(&sample_dir(root), "sample")]);
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    t.ui.invoke_button("edit".into());
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 1);
+    assert_eq!(t.dlg().get_title(), "リソースの編集");
+    assert_eq!(t.dlg().get_f_name(), "sample");
+    let before = t.dlg().get_f_path().to_string();
+    assert!(before.ends_with("sample"), "{before}");
+    // 表示名を変えて OK
+    t.dlg().set_f_name("renamed".into());
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(t.res_texts(), ["renamed"]);
+    assert!(
+        t.answers()[0].starts_with("ResourceEdited"),
+        "{:?}",
+        t.answers()
+    );
+    // 取り消しは変えない
+    t.ui.invoke_button("edit".into());
+    t.settle();
+    t.dlg().set_f_name("x".into());
+    t.press(K::Escape);
+    assert_eq!(t.res_texts(), ["renamed"]);
+}
+
+#[test]
+fn remove_confirmation_yes_and_no() {
+    let t = T::new(|root| vec![local(&sample_dir(root), "sample")]);
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    t.ui.invoke_button("remove".into());
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 2);
+    assert!(t.dlg().get_yes_no());
+    assert_eq!(t.dlg().get_title(), "確認");
+    assert_eq!(
+        t.dlg().get_message(),
+        "「sample」を一覧から削除しますか?\n(ファイルそのものは削除しません)"
+    );
+    // いいえ (Esc)
+    t.press(K::Escape);
+    assert_eq!(t.res_texts(), ["sample"]);
+    // はい (Enter)
+    t.ui.invoke_button("remove".into());
+    t.settle();
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(t.res_texts(), Vec::<String>::new());
+    assert!(
+        t.answers()[0].starts_with("RemoveConfirmed"),
+        "{:?}",
+        t.answers()
+    );
+}
+
+fn ask_password(retry: bool) -> Request {
+    Request::AskPassword {
+        ask: 7,
+        title: "SSH 認証".into(),
+        prompt: if retry {
+            "srv\nパスワードが違います。もう一度入力してください:".into()
+        } else {
+            "srv\n鍵で認証できませんでした。パスワード:".into()
+        },
+        retry,
+    }
+}
+
+use rviewer_core::model::Request;
+
+#[test]
+fn password_dialog_hides_input_and_answers() {
+    let t = T::new(|_| Vec::new());
+    t.shell.borrow_mut().show_request(ask_password(false));
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 3);
+    assert!(t.dlg().get_password());
+    assert_eq!(t.dlg().get_title(), "SSH 認証");
+    assert!(t.dlg().get_message().contains("鍵で認証できませんでした"));
+    t.type_text("s3cret");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(
+        t.answers(),
+        ["Password { ask: 7, password: Some(\"s3cret\") }"]
+    );
+    // 入力は消してある
+    assert_eq!(t.dlg().get_text(), "");
+    // 取り消しは None
+    t.shell.borrow_mut().show_request(ask_password(true));
+    t.settle();
+    assert!(t.dlg().get_message().contains("パスワードが違います"));
+    t.type_text("x");
+    t.press(K::Escape);
+    assert_eq!(t.answers()[1], "Password { ask: 7, password: None }");
+    assert_eq!(t.dlg().get_text(), "");
+}
+
+#[test]
+fn host_key_dialog_shows_fingerprint_and_answers() {
+    let t = T::new(|_| Vec::new());
+    let req = || {
+        Request::ConfirmHostKey {
+        ask: 3,
+        title: "ホスト鍵の確認".into(),
+        message: "srv のホスト鍵は未登録です。\n\nssh-ed25519\nSHA256:abc\n\nこの鍵を信頼して接続しますか?\n(rviewer の known_hosts に記録します)".into(),
+        host: "srv".into(),
+        key_type: "ssh-ed25519".into(),
+        fingerprint: "SHA256:abc".into(),
+    }
+    };
+    t.shell.borrow_mut().show_request(req());
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 2);
+    assert!(t.dlg().get_yes_no());
+    assert!(t.dlg().get_message().contains("SHA256:abc"));
+    assert!(t.dlg().get_message().contains("ssh-ed25519"));
+    t.press(K::Return);
+    assert_eq!(t.answers()[0], "HostKey { ask: 3, accept: true }");
+    t.shell.borrow_mut().show_request(req());
+    t.settle();
+    t.press(K::Escape);
+    assert_eq!(t.answers()[1], "HostKey { ask: 3, accept: false }");
+    assert_eq!(t.dlg().get_kind(), 0);
+}
+
+#[test]
+fn memo_command_dialog_trims_and_ignores_empty() {
+    let t = T::new(|_| Vec::new());
+    t.ui.invoke_menu_activated(crate::menu::id::MEMO_COMMAND.into());
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 3);
+    assert!(!t.dlg().get_password());
+    assert_eq!(t.dlg().get_title(), "テキストを開くコマンド");
+    assert!(t.dlg().get_message().contains("{file}"));
+    // 初期値は今のコマンド。消して打ち直す
+    let initial = t.dlg().get_text().to_string();
+    assert!(!initial.is_empty());
+    t.dlg().set_text("  mycmd {file} ".into());
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert!(
+        t.config_json()
+            .contains("\"memo_command\": \"mycmd {file}\""),
+        "{}",
+        t.config_json()
+    );
+    // 空は無視する
+    t.ui.invoke_menu_activated(crate::menu::id::MEMO_COMMAND.into());
+    t.settle();
+    t.dlg().set_text("   ".into());
+    t.press(K::Return);
+    assert!(
+        t.config_json()
+            .contains("\"memo_command\": \"mycmd {file}\"")
+    );
+    // 取り消し
+    t.ui.invoke_menu_activated(crate::menu::id::MEMO_COMMAND.into());
+    t.settle();
+    t.dlg().set_text("other".into());
+    t.press(K::Escape);
+    assert!(!t.config_json().contains("other"));
+}
+
+#[test]
+fn about_and_error_dialogs_close_with_enter_or_escape() {
+    let t = T::new(|_| Vec::new());
+    t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 5);
+    assert_eq!(t.dlg().get_title(), "rviewer");
+    assert!(t.dlg().get_message().contains(env!("CARGO_PKG_VERSION")));
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
+    t.settle();
+    t.press(K::Escape);
+    assert_eq!(t.dlg().get_kind(), 0);
+    // エラー
+    t.shell.borrow_mut().show_request(Request::Error {
+        title: "rviewer".into(),
+        message: "壊れました".into(),
+    });
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 2);
+    assert!(!t.dlg().get_yes_no());
+    assert_eq!(t.dlg().get_message(), "壊れました");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert!(t.answers().is_empty());
+}
+
+#[test]
+fn requests_wait_while_a_dialog_is_open() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    t.shell.borrow_mut().show_request(ask_password(false));
+    t.settle();
+    // 追加ダイアログのまま
+    assert_eq!(t.dlg().get_kind(), 1);
+    t.press(K::Escape);
+    // 閉じると、待っていたパスワードのダイアログが出る
+    assert_eq!(t.dlg().get_kind(), 3);
+    t.press(K::Escape);
+    assert_eq!(t.answers(), ["Password { ask: 7, password: None }"]);
+    assert_eq!(t.dlg().get_kind(), 0);
+}
+
 // ---------------------------------------------------------------- スナップショット (見た目の確認用)
 
 /// RGBA を PNG にする (圧縮なしの deflate。画像の依存を増やさないため)。
@@ -619,7 +1126,7 @@ fn sample_repo(root: &Path) -> String {
     format!("file://{}", work.display())
 }
 
-/// 目で見る確認のための画像 (a)〜(e) を `RVIEWER_SHOTS` のディレクトリに保存する。
+/// 目で見る確認のための画像 (a)〜(i) を `RVIEWER_SHOTS` のディレクトリに保存する。
 #[test]
 #[ignore = "見た目の確認用。RVIEWER_SHOTS=<出力先> で撮る"]
 fn snapshots() {
@@ -673,5 +1180,60 @@ fn snapshots() {
     t.pump();
     t.settle();
     snap(&t, &dir, "c-git-branches");
+    // (f) 追加ダイアログ (git を選び、URL を入れた状態)
+    t.open_add();
+    t.click_el(&t.radio(2));
+    t.settle();
+    t.type_text("https://github.com/cbtks/rviewer.git");
+    snap(&t, &dir, "f-add-dialog-git");
+    // (f2) 入力エラー (URL を空にして OK)
+    t.dlg().set_f_url("".into());
+    t.press(K::Return);
+    snap(&t, &dir, "f2-add-dialog-error");
+    // (f3) ローカル (フォルダが無い) の確認
+    t.click_el(&t.radio(0));
+    t.settle();
+    t.type_text("/no/such/folder");
+    t.press(K::Return);
+    snap(&t, &dir, "f3-missing-folder");
+    t.press(K::Escape);
+    t.press(K::Escape);
+    // (g) パスワード
+    t.shell.borrow_mut().show_request(ask_password(true));
+    t.settle();
+    t.type_text("secret");
+    snap(&t, &dir, "g-password");
+    t.press(K::Escape);
+    // (h) ホスト鍵の確認
+    t.shell.borrow_mut().show_request(Request::ConfirmHostKey {
+        ask: 1,
+        title: "ホスト鍵の確認".into(),
+        message: "dev.example.invalid のホスト鍵は未登録です。\n\nssh-ed25519\nSHA256:Zk3nQe1Yb0vC9mJ2pXw7LrT5uHd8sAaGfNiB4oKyE6c\n\nこの鍵を信頼して接続しますか?\n(rviewer の known_hosts に記録します)".into(),
+        host: "dev.example.invalid".into(),
+        key_type: "ssh-ed25519".into(),
+        fingerprint: "SHA256:Zk3nQe1Yb0vC9mJ2pXw7LrT5uHd8sAaGfNiB4oKyE6c".into(),
+    });
+    t.settle();
+    snap(&t, &dir, "h-host-key");
+    t.press(K::Escape);
+    // (i) rviewer について
+    t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
+    t.settle();
+    snap(&t, &dir, "i-about");
+    // (j) ダークの About と追加ダイアログ
+    t.shell
+        .borrow_mut()
+        .dispatch(Input::Command(rviewer_core::model::Command::SetAppearance(
+            "dark".into(),
+        )));
+    t.settle();
+    snap(&t, &dir, "j-about-dark");
+    t.press(K::Escape);
+    t.open_add();
+    t.click_el(&t.radio(1));
+    t.settle();
+    t.type_text("dev.example.invalid");
+    snap(&t, &dir, "j-add-ssh-dark");
+    t.press(K::Escape);
     let _ = t.tmp.path();
 }

@@ -2,6 +2,7 @@
 // コピー元: /home/chiba/git/rmemo/crates/rmemo/src/main.rs (コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07)。起動の流れ (窓を作る、app_id、Windows のメニューバーの分の窓の高さ) を写した。
 
 mod clipboard;
+mod dialogs;
 mod keys;
 mod menu;
 mod session;
@@ -12,6 +13,7 @@ mod winos;
 #[cfg(test)]
 mod tests;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rviewer_core::appearance;
@@ -44,6 +46,9 @@ fn run() -> Result<(), slint::PlatformError> {
             clipboard: Box::new(clipboard::SystemClipboard::new()),
             runner: shell::thread_runner(),
             system_dark: Box::new(appearance::system_prefers_dark),
+            picker: Rc::new(dialogs::RfdPicker),
+            os: Os::current(),
+            env: Env::from_process(),
         },
     );
     ui.show()?;

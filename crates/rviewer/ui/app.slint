@@ -1,8 +1,9 @@
 import { Palette } from "std-widgets.slint";
 import { Pal, UiState } from "theme.slint";
 import { Tree, RowData } from "tree.slint";
+import { Dlg, DialogLayer } from "dialogs.slint";
 
-export { Pal, UiState, RowData }
+export { Pal, UiState, RowData, Dlg }
 
 // メニューの 1 行。id は Rust が決め、選ばれたときに `menu-activated` で届く。
 export struct MenuRow {
@@ -214,6 +215,10 @@ export component MainWindow inherits Window {
     // ツリーなどのどこにフォーカスがあっても、ここでキーを受ける (ツリーは何も処理しない)。
     FocusScope {
         key-pressed(e) => {
+            // ダイアログを開いている間は、下のツリーやメニューのキーを受けない
+            if (Dlg.kind != 0) {
+                return reject;
+            }
             if (root.key-event(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
                 return accept;
             }
@@ -281,5 +286,11 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    // ダイアログ (最前面。開いている間、下の操作を止める)
+    DialogLayer {
+        width: root.width;
+        height: root.height;
     }
 }

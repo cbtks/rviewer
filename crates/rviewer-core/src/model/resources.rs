@@ -92,7 +92,7 @@ pub fn default_name(res: &Resource, os: Os, env: &Env) -> String {
     }
 }
 
-fn expand_user(p: &str, env: &Env) -> String {
+pub(super) fn expand_user(p: &str, env: &Env) -> String {
     let home = env.home.to_string_lossy();
     if p == "~" {
         home.into_owned()
