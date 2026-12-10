@@ -1,0 +1,167 @@
+import { ListView } from "std-widgets.slint";
+import { Pal, UiState } from "theme.slint";
+import { TreeIcon } from "icons.slint";
+
+// ツリーの 1 行 (rviewer-core の model::Row を Rust が写す)。
+export struct RowData {
+    depth: int,
+    text: string,
+    secondary: string,
+    icon: int,
+    has-children: bool,
+    open: bool,
+    selected: bool,
+    dummy: bool,
+}
+
+// 平らにした行を ListView に出す、リソース一覧とファイル ツリーの共通の部品。
+// 行の高さは固定。選択の追従スクロールは `reveal()` で content-y を直す。
+// 右クリックのメニューは、行の右クリックを Rust に伝え、Rust が項目を入れてから `show-context()` で出す。
+export component Tree inherits Rectangle {
+    in property <[RowData]> rows;
+    // 右端に種類などの文字を出すか (リソース一覧)
+    in property <bool> show-secondary: false;
+    in property <[string]> ctx-items;
+    out property <bool> focused: fs.has-focus;
+    // 見えている行数 (PageUp / PageDown の移動量)
+    out property <int> page-rows: max(1, Math.floor(lv.visible-height / root.row-h));
+    out property <length> scroll-y: lv.content-y;
+
+    callback row-clicked(int, bool);
+    callback row-double-clicked(int);
+    // ツリーがキーボード フォーカスを得た (空いた所のクリックなど。行のクリックは row-clicked でも伝わる)。
+    callback focus-gained();
+    callback blank-double-clicked();
+    callback row-right-clicked(int, length, length);
+    callback ctx-activated(int);
+
+    property <length> row-h: 22px;
+    property <length> indent: 16px;
+    property <length> left-pad: 4px;
+    property <length> secondary-w: 95px;
+
+    public function focus-tree() {
+        fs.focus();
+    }
+
+    // index の行が見える位置までスクロールする。
+    public function reveal(index: int) {
+        if (index < 0) {
+            return;
+        }
+        let top = index * root.row-h;
+        let bottom = top + root.row-h;
+        if (top < -lv.content-y) {
+            lv.content-y = -top;
+        } else if (bottom > -lv.content-y + lv.visible-height) {
+            lv.content-y = -(bottom - lv.visible-height);
+        }
+    }
+
+    // 右クリックのメニューを (x, y) (この部品の左上から) に出す。
+    public function show-context(x: length, y: length) {
+        ctx.show({ x: x, y: y });
+    }
+
+    background: Pal.bg;
+    border-width: 1px;
+    border-color: Pal.border;
+    clip: true;
+
+    // 行の空きの領域 (ListView の後ろ)
+    blank := TouchArea {
+        mouse-cursor: UiState.busy ? MouseCursor.wait : MouseCursor.default;
+        clicked => {
+            fs.focus();
+        }
+        double-clicked => {
+            root.blank-double-clicked();
+        }
+    }
+
+    fs := FocusScope {
+        focus-gained(reason) => {
+            root.focus-gained();
+        }
+
+        lv := ListView {
+            for row[i] in root.rows: Rectangle {
+                height: root.row-h;
+                background: row.selected ? (fs.has-focus ? Pal.sel-bg : Pal.close-hot-bg) : transparent;
+                property <length> mark-x: root.left-pad + row.depth * root.indent;
+
+                function on-mark(x: length) -> bool {
+                    return row.has-children && x >= self.mark-x && x < self.mark-x + 16px;
+                }
+
+                body := TouchArea {
+                    mouse-cursor: UiState.busy ? MouseCursor.wait : MouseCursor.default;
+                    pointer-event(ev) => {
+                        if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down) {
+                            root.row-right-clicked(i, self.absolute-position.x - root.absolute-position.x + self.mouse-x, self.absolute-position.y - root.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                    clicked => {
+                        fs.focus();
+                        root.row-clicked(i, parent.on-mark(self.mouse-x));
+                    }
+                    double-clicked => {
+                        if (!parent.on-mark(self.mouse-x)) {
+                            root.row-double-clicked(i);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: parent.mark-x;
+                    padding-right: 4px;
+                    spacing: 3px;
+                    // 開閉の印
+                    Rectangle {
+                        width: 16px;
+                        if row.has-children: Path {
+                            width: 8px;
+                            height: 8px;
+                            x: 4px;
+                            y: (parent.height - 8px) / 2;
+                            viewbox-width: 8;
+                            viewbox-height: 8;
+                            commands: row.open ? "M 0 1 L 8 1 L 4 7 Z" : "M 1 0 L 7 4 L 1 8 Z";
+                            fill: Pal.hint-fg;
+                        }
+                    }
+                    TreeIcon {
+                        kind: row.icon;
+                        y: (parent.height - 16px) / 2;
+                    }
+                    Text {
+                        text: row.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: row.dummy ? Pal.hint-fg : Pal.fg;
+                    }
+                    if root.show-secondary: Text {
+                        width: root.secondary-w;
+                        text: row.secondary;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: Pal.hint-fg;
+                    }
+                }
+            }
+        }
+    }
+
+    // メニューは自動では出さない (`enabled: false`)。Rust が項目を決めてから `show-context()` で出す。
+    ctx := ContextMenuArea {
+        enabled: false;
+        Menu {
+            for item[i] in root.ctx-items: MenuItem {
+                title: item;
+                activated => {
+                    root.ctx-activated(i);
+                }
+            }
+        }
+    }
+}

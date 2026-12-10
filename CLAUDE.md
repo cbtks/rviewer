@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を Rust と Slint で作り直したもの。ローカルのフォルダ、SSH 先、git リポジトリのファイルを閲覧する。Ubuntu (Wayland) と Windows 11 で動く。利用者向けの説明は `README.md`。設計の経緯と進捗は `docs/issue/1/PLANS.md`。
+rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を Rust と Slint で作り直したもの。ローカルのフォルダ、SSH 先、git リポジトリのファイルを閲覧する。Ubuntu (Wayland / X11) と Windows 11 で動く。利用者向けの説明は `README.md`。設計の経緯と進捗は `docs/issue/1/PLANS.md`。
 
-現在は issue #1 の途中。UI に依存しない `rviewer-core` はできていて、UI (`model` と `rviewer` の画面) はこれから作る (S11〜S14)。「予定」と書いたものはまだ無い。
+issue #1 (xviewer の Rust での再実装) の機能は一通りできている。UI に依存しない `rviewer-core` (状態機械の `model` を含む) と、Slint の画面の `rviewer` があり、Ubuntu と Windows 11 の実機で手動の確認を済ませた (一覧は `docs/issue/1/CHECKLIST.md`)。「予定」と書いたものはもう無い。
 
 ## コマンド
 
@@ -21,10 +21,10 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 
 - 設定の場所は `~/.config/rviewer` (Windows は `%APPDATA%\rviewer`)。テストでも手動の確認でも、実際のものに触れない。xviewer の `~/.config/xviewer` にも触れない。
 - テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、設定はその直下、キャッシュはその下の `cache`、データはその下の `data` になる (xviewer の `XVIEWER_DIR` と同じ)。実際の設定を読み書きするテストを書かない。
-- 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。
+- 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。X11 (`env -u WAYLAND_DISPLAY`) で起動すれば、`xprop` で WM_CLASS を見たり、窓に `WM_DELETE_WINDOW` を送って終了時の保存を確かめたりできる。
 - SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は `remote::testkit` (rmemo から写した、同じプロセスで動くループバックの SSH / SFTP サーバー。feature `testkit`) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
-- 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)。
+- 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_DEBUG=1` (詳しい記録を `error.log` に書く。場所は Linux が `~/.local/share/rviewer/error.log`、Windows が `%LOCALAPPDATA%\rviewer\error.log`。`RVIEWER_DIR` があればその下の `data`)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)。
 
 ## 流儀
 
@@ -32,10 +32,11 @@ rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を 
 - PR の題は日本語の要約に `(#1)` を付ける。本文は `## 概要` / `## 変更内容` / `## テスト` の 3 節と、末尾の `Closes #<番号>` で作る。計画が `docs/issue/<番号>/PLANS.md` にあると書く。
 - push と PR の作成の前には、利用者の承認を得る。
 - 画面の文言、エラー メッセージ、コメント、ドキュメントは日本語。
+- ダイアログは窓の中の膜で作る。開いている間は、下のツリーやメニューに入力を渡さない。入力欄は `if` の中で `take-focus` により初期フォーカスを取る。
 - ロジックは GUI に依存しない `rviewer-core` に置き、画面なしでテストする。`rviewer` は、状態を Slint に映して、入力を `rviewer-core` に渡す層にする。
 - OS ごとの値 (設定、キャッシュ、データの場所) は `rviewer-core::osdep` に集める。`Os` と `Env` を引数に取る形にして、どちらの OS の動きも Linux 上でテストする。
 - 動きの OS 差は作らない。両方の OS で同じにする。
-- Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (予定。S13)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
+- Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (`ui/dialogs.slint`)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
 - ウィンドウの app_id は `io.github.cbtks.Rviewer`。`slint::set_xdg_app_id` で付け、`data/io.github.cbtks.Rviewer.desktop` の `StartupWMClass` と揃える。変えるときは両方を揃える。
 
 ## 守ること
@@ -64,24 +65,40 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env` | あり (rmemo から写した) |
 | `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
 | `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ) | あり |
-| `appearance` | 外観 (system / light / dark) の判定と配色 (17 キー)。判定の入力は `SystemProbe` で差し替える | あり |
+| `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
 | `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ | あり |
 | `gitrepo` | URL の判定、`Repo` (ls-remote、bare の部分 clone、fetch、ls-tree、cat-file) | あり |
 | `opener` | テキストの判定、memo、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
 | `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
 | `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、同期に呼ぶための `remote::hub`、testkit | あり (rmemo から写した。`hub` は rviewer で作った) |
-| `model` | UI の状態機械 | 予定 (S11) |
+| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend`、ダイアログの入力の検証 (`form`) | あり |
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
 
+状態を Slint に映して、入力を `rviewer-core::model::App` に渡す層。ロジックは置かない。
+
 | ファイル | 内容 |
 |---|---|
-| `build.rs` | `ui/app.slint` のコンパイル |
-| `ui/app.slint` | メイン ウィンドウ (今は空) |
-| `src/main.rs` | 起動。`windows_subsystem = "windows"`、app_id の設定 |
-| `assets/icons/` | アイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した。ウィンドウへの設定は S14) |
+| `build.rs` | `ui/app.slint` のコンパイル。release 以外では Slint のデバッグ情報を出す (テストの `ElementHandle` に要る) |
+| `ui/app.slint` | `MainWindow`: メニュー バー、ボタン列、自作の `Splitter`、2 つのツリー、場所の表示、ステータス バー。キーは全体の `FocusScope` だけで受ける |
+| `ui/tree.slint` | ツリーの共通部品 (`ListView` + `FocusScope`、行の高さ 22px、開閉の印、アイコン、選択、右クリックの `ContextMenuArea`) |
+| `ui/theme.slint`, `src/theme.rs` | 配色 (`Pal`、18 キー) と待ちの状態。色は `appearance::palette()` から入れる |
+| `ui/icons.slint` | 16x16 のアイコン (xviewer の図形と色。配色の表に無いので、ここだけ色を直接書く) |
+| `src/main.rs` | 起動。Config を読み、`SystemBackend` で `App` を作る。`windows_subsystem = "windows"`、app_id |
+| `src/shell.rs` | `Input` を `App::handle` に渡し、`Update` を画面に映す。仕事は別スレッドで実行して `invoke_from_event_loop` で戻す。行の差し替え (`Replace`) はクリックの処理の外に後回しにする。ツリーがフォーカスを得たら `Input::Focus` で model に伝える。待ち行列の次のダイアログは、閉じた後に 0ms の `Timer` で出す (同期で出すと初期フォーカスが取れない) |
+| `src/menu.rs` | メニューの項目。ラベルにキーを併記し、チェックとラジオはラベルの `✓` / `●` で表す。アクセラレータは登録しない |
+| `src/keys.rs` | Slint のキーを `model::Key` に変える |
+| `src/clipboard.rs` | クリップボード (arboard) |
+| `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
+| `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`) |
+| `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |
+| `src/winit_hook.rs` | winit のイベントを Slint より先に見る。`ModifiersChanged` で xkb の Control の状態 (CapsLock を Ctrl にする `caps:ctrl_modifier` を含む) を、Slint に Control の押下として教える |
+| `src/cli.rs` | コマンド ライン (`-h` / `--help`、`-V` / `--version`。xviewer と同じく先頭の引数だけを見る) |
+| `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About、エラー)。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
+| `src/tests.rs` | 画面なしのテスト (`i-slint-backend-testing`)。スナップショットは `RVIEWER_SHOTS=<出力先> cargo test -p rviewer snapshots -- --ignored` |
+| `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した) |
 
-UI のモジュール (メイン ウィンドウ、ダイアログ、外観、`winos` など) は S12 以降で足す。
+外観は、system のとき 2 秒ごとに別スレッドで OS の明暗を調べて追従する (`shell.rs`。判定と時計は `Deps` で差し替える)。
 
 ## `third_party/crossfont`
 
@@ -97,8 +114,10 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `Cargo.toml` の `[patch.crates-io]` | `Cargo.toml` | `[profile.dev] debug = 0` を足した |
 | `Makefile` | `Makefile` | 名前の置き換え。`build` / `check-windows` とアイコンの導入を足した |
 | `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。`runtime_dir` を削った。`Env::get` を公開した |
-| `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 窓を出すだけに削った |
-
+| `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 起動を rviewer の流れに書き直した。`build.rs` はデバッグ情報を足した |
+| `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` を足した。記録は `errlog` へ |
+| `crates/rviewer/src/errlog.rs` | `crates/rmemo/src/errlog.rs` | 環境変数を `RVIEWER_DEBUG`、場所を `osdep::data_dir` にした。キーの記録を起動の段階などの `debug` に置き換えた。パニックのフックは元のフックも呼ぶ。時刻にミリ秒を付けた |
+| `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
 | `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス) |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
 | `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った |

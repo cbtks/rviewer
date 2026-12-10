@@ -1,0 +1,381 @@
+// ダイアログ (S13)。窓の中に膜を張り、その上に箱を 1 つ出す (rmemo の `dialog.slint` と同じ形)。
+// 開いている間、下のツリー、ボタン列、メニューは操作できない (膜が TouchArea でクリックを止め、
+// キーは膜の `FocusScope` が受ける。メインの `FocusScope` は `Dlg.kind != 0` のとき何もしない)。
+// 値と答えは `Dlg` を介して Rust とやりとりする。色は必ず `Pal` を使う。
+import { AboutSlint } from "std-widgets.slint";
+import { Pal } from "theme.slint";
+
+// ダイアログの種類。
+//   0: 出していない
+//   1: リソースの追加・編集 (種別のラジオ、入力欄、検証のエラー)
+//   2: メッセージ (OK だけ、または はい / いいえ。エラー、削除の確認、ホスト鍵の確認)
+//   3: 1 行の入力 (パスワードは伏せ字。テキストを開くコマンド)
+//   5: rviewer について
+export global Dlg {
+    in-out property <int> kind: 0;
+    in property <string> title;
+    in property <string> message;
+    // 種類 2 のボタン。true なら「はい」「いいえ」、false なら「OK」だけ。
+    in property <bool> yes-no: false;
+    // 種類 3 の入力と伏せ字。
+    in-out property <string> text;
+    in property <bool> password: false;
+
+    // 種類 1 の入力欄。f-type は 0: ローカル、1: SSH、2: git。
+    in-out property <int> f-type: 0;
+    in-out property <string> f-name;
+    in-out property <string> f-path;
+    in-out property <string> f-host;
+    in-out property <string> f-port;
+    in-out property <string> f-rpath;
+    in-out property <string> f-url;
+    // 検証のエラー (空なら出さない) と、git の URL の判定の表示
+    in property <string> f-error;
+    in property <string> f-info;
+    // 「フォルダが見つかりません ... このまま登録しますか?」(空でなければ、入力欄の代わりに出す)
+    in property <string> sub-message;
+
+    // OK / はい / Enter
+    callback accept();
+    // キャンセル / いいえ / Esc
+    callback cancel();
+    // 「参照...」
+    callback browse();
+    // git の URL の入力が変わった
+    callback url-edited(string);
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    callback clicked;
+    min-width: 72px;
+    preferred-width: label.preferred-width + 24px;
+    height: 28px;
+    background: ta.pressed || ta.has-hover ? Pal.close-hot-bg : Pal.tab-bg;
+    border-width: root.primary ? 2px : 1px;
+    border-color: root.primary ? Pal.fg : Pal.border;
+    border-radius: 3px;
+    label := Text {
+        text: root.text;
+        color: Pal.fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// 1 行の入力欄。Enter は `accepted`。
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> password: false;
+    in property <bool> take-focus: false;
+    callback accepted();
+    callback edited();
+    height: 26px;
+    background: Pal.entry-bg;
+    border-width: 1px;
+    border-color: ti.has-focus ? Pal.fg : Pal.border;
+    init => {
+        if (root.take-focus) {
+            ti.focus();
+        }
+    }
+    ti := TextInput {
+        x: 4px;
+        y: 0px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text <=> root.text;
+        color: Pal.fg;
+        selection-background-color: Pal.sel-bg;
+        selection-foreground-color: Pal.fg;
+        input-type: root.password ? InputType.password : InputType.text;
+        single-line: true;
+        wrap: no-wrap;
+        vertical-alignment: center;
+        accepted => {
+            root.accepted();
+        }
+        edited => {
+            root.edited();
+        }
+    }
+}
+
+component Radio inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    height: 20px;
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            border-width: 1px;
+            border-color: Pal.fg;
+            border-radius: 7px;
+            background: Pal.entry-bg;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Pal.fg;
+                visible: root.on;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Pal.bar-fg;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component Label inherits Text {
+    color: Pal.bar-fg;
+    vertical-alignment: center;
+    width: 64px;
+}
+
+component Hint inherits Text {
+    color: Pal.hint-fg;
+    wrap: word-wrap;
+}
+
+export component DialogLayer inherits Rectangle {
+    background: Pal.scrim.with-alpha(0.314);
+    visible: Dlg.kind != 0;
+
+    // 下のものにクリックを渡さない
+    TouchArea { }
+
+    fs := FocusScope {
+        // 入力欄が Enter を使わなかった (入力欄の無いダイアログ) ときと、Esc
+        key-pressed(e) => {
+            if (e.text == Key.Return) {
+                Dlg.accept();
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                Dlg.cancel();
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            width: min(Dlg.kind == 1 ? 540px : 460px, root.width - 32px);
+            height: min(box.preferred-height, root.height - 16px);
+            x: (root.width - self.width) / 2;
+            y: max(8px, (root.height - self.height) / 3);
+            background: Pal.bar-bg;
+            border-width: 1px;
+            border-color: Pal.border;
+            border-radius: 4px;
+
+            box := VerticalLayout {
+                padding: 16px;
+                padding-bottom: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: Dlg.title;
+                    color: Pal.bar-fg;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                // ---- 1: リソースの追加・編集 ----
+                if Dlg.kind == 1 && Dlg.sub-message == "": VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: "種別"; vertical-alignment: top; }
+                        VerticalLayout {
+                            spacing: 2px;
+                            Radio { text: "ローカル ディレクトリ"; on: Dlg.f-type == 0; clicked => { Dlg.f-type = 0; } }
+                            Radio { text: "リモート ディレクトリ (SSH)"; on: Dlg.f-type == 1; clicked => { Dlg.f-type = 1; } }
+                            Radio { text: "git リポジトリ"; on: Dlg.f-type == 2; clicked => { Dlg.f-type = 2; } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: "表示名"; }
+                        Field { text <=> Dlg.f-name; accepted => { Dlg.accept(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Label { }
+                        Hint { text: "(空なら自動)"; }
+                    }
+
+                    if Dlg.f-type == 0: HorizontalLayout {
+                        spacing: 8px;
+                        Label { text: "フォルダ"; }
+                        Field { text <=> Dlg.f-path; take-focus: true; accepted => { Dlg.accept(); } }
+                        Btn { text: "参照..."; clicked => { Dlg.browse(); } }
+                    }
+                    if Dlg.f-type == 1: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "接続先"; }
+                            Field { text <=> Dlg.f-host; take-focus: true; accepted => { Dlg.accept(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { }
+                            Hint { text: "user@host または ~/.ssh/config の Host 名"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "ポート"; }
+                            Field { text <=> Dlg.f-port; width: 80px; accepted => { Dlg.accept(); } }
+                            Rectangle { }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "フォルダ"; }
+                            Field { text <=> Dlg.f-rpath; accepted => { Dlg.accept(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { }
+                            Hint { text: "空なら ~ (ホーム)"; }
+                        }
+                    }
+                    if Dlg.f-type == 2: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "URL"; }
+                            Field {
+                                text <=> Dlg.f-url;
+                                take-focus: true;
+                                accepted => { Dlg.accept(); }
+                                edited => { Dlg.url-edited(Dlg.f-url); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { }
+                            Hint { text: "例: https://github.com/owner/repo.git / git@gitlab.com:group/repo.git"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { }
+                            Text { text: Dlg.f-info; color: Pal.bar-fg; wrap: word-wrap; }
+                        }
+                    }
+
+                    if Dlg.f-error != "": Text {
+                        text: Dlg.f-error;
+                        color: Pal.error-fg;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        Btn { text: "OK"; primary: true; clicked => { Dlg.accept(); } }
+                        Btn { text: "キャンセル"; clicked => { Dlg.cancel(); } }
+                    }
+                }
+
+                // ---- 1 の中の確認 (フォルダが無い) ----
+                if Dlg.kind == 1 && Dlg.sub-message != "": VerticalLayout {
+                    spacing: 8px;
+                    init => {
+                        fs.focus();
+                    }
+                    Text { text: Dlg.sub-message; color: Pal.bar-fg; wrap: char-wrap; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        Btn { text: "はい"; primary: true; clicked => { Dlg.accept(); } }
+                        Btn { text: "いいえ"; clicked => { Dlg.cancel(); } }
+                    }
+                }
+
+                // ---- 2: メッセージ ----
+                if Dlg.kind == 2: VerticalLayout {
+                    spacing: 8px;
+                    init => {
+                        fs.focus();
+                    }
+                    Text { text: Dlg.message; color: Pal.bar-fg; wrap: char-wrap; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        Btn { text: Dlg.yes-no ? "はい" : "OK"; primary: true; clicked => { Dlg.accept(); } }
+                        if Dlg.yes-no: Btn { text: "いいえ"; clicked => { Dlg.cancel(); } }
+                    }
+                }
+
+                // ---- 3: 1 行の入力 ----
+                if Dlg.kind == 3: VerticalLayout {
+                    spacing: 8px;
+                    Text { text: Dlg.message; color: Pal.bar-fg; wrap: char-wrap; }
+                    Field {
+                        text <=> Dlg.text;
+                        password: Dlg.password;
+                        take-focus: true;
+                        accepted => { Dlg.accept(); }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        padding-top: 6px;
+                        Btn { text: "OK"; primary: true; clicked => { Dlg.accept(); } }
+                        Btn { text: "キャンセル"; clicked => { Dlg.cancel(); } }
+                    }
+                }
+
+                // ---- 5: rviewer について ----
+                if Dlg.kind == 5: VerticalLayout {
+                    spacing: 8px;
+                    init => {
+                        fs.focus();
+                    }
+                    Text { text: Dlg.message; color: Pal.bar-fg; horizontal-alignment: center; wrap: word-wrap; }
+                    Text { text: "MIT License"; color: Pal.bar-fg; horizontal-alignment: center; }
+                    Text {
+                        text: "このアプリは Slint (Royalty-free License) で作られています。";
+                        color: Pal.bar-fg;
+                        wrap: char-wrap;
+                        horizontal-alignment: center;
+                    }
+                    // AboutSlint は既定で余白いっぱいに広がるので、大きさを抑える (rmemo と同じ)
+                    HorizontalLayout {
+                        alignment: center;
+                        AboutSlint {
+                            preferred-width: 200px;
+                            max-width: 200px;
+                            preferred-height: 110px;
+                            max-height: 110px;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Btn { text: "OK"; primary: true; clicked => { Dlg.accept(); } }
+                    }
+                }
+            }
+        }
+    }
+}

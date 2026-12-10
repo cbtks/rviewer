@@ -26,7 +26,7 @@ const GSETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
 /// 色 (0xRRGGBB)。
 pub type Rgb = u32;
 
-/// 配色の表 (17 キー)。
+/// 配色の表 (18 キー)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     /// 本文 (ツリー、一覧、プレビューなど) の背景。
@@ -63,11 +63,13 @@ pub struct Palette {
     pub hint_fg: Rgb,
     /// エラーの文字 (xviewer 独自)。
     pub error_fg: Rgb,
+    /// ダイアログの後ろの膜 (rviewer 独自)。半透明で重ねる (透明度は画面側で決める)。
+    pub scrim: Rgb,
 }
 
 impl Palette {
     /// (キー名, 色) の並び。キー名は xviewer の `LIGHT` / `DARK` と同じ。
-    pub fn entries(&self) -> [(&'static str, Rgb); 17] {
+    pub fn entries(&self) -> [(&'static str, Rgb); 18] {
         [
             ("bg", self.bg),
             ("fg", self.fg),
@@ -86,6 +88,7 @@ impl Palette {
             ("close_hot_bg", self.close_hot_bg),
             ("hint_fg", self.hint_fg),
             ("error_fg", self.error_fg),
+            ("scrim", self.scrim),
         ]
     }
 }
@@ -114,6 +117,7 @@ pub const LIGHT: Palette = Palette {
     close_hot_bg: 0xd0d0d0,
     hint_fg: 0x6e6e6e,
     error_fg: 0xb00020,
+    scrim: 0x000000,
 };
 
 /// ダークの配色。
@@ -135,6 +139,7 @@ pub const DARK: Palette = Palette {
     close_hot_bg: 0x4a4a4a,
     hint_fg: 0x9a9a9a,
     error_fg: 0xff7b72,
+    scrim: 0x000000,
 };
 
 /// 暗いか明るいかに応じた配色。
@@ -384,6 +389,8 @@ mod tests {
                 );
             }
         }
+        // 膜の色も表から引く (画面に色を直接書かない)
+        assert!(LIGHT.entries().iter().any(|(k, _)| *k == "scrim"));
         assert_eq!(hex(0x00b0_0020), "#b00020");
         assert_eq!(palette(true), &DARK);
         assert_eq!(palette(false), &LIGHT);

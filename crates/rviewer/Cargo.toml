@@ -14,14 +14,33 @@ path = "src/main.rs"
 [dependencies]
 rviewer-core = { path = "../rviewer-core" }
 slint = { version = "=1.19.1", features = ["unstable-winit-030"] }
+# フォルダの選択 (U7)。Linux は xdg-portal (GTK / Qt には依存しない)。
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# error.log の時刻 (ローカル時刻)。
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 # Wayland の CSD タイトルを fontconfig 経由 (glyph fallback あり) で描くため。
 # slint が使う winit と feature 統合され、ab_glyph より crossfont が優先される
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita-crossfont"] }
 
+# Windows の窓の仕上げ (メニューバーの分の窓の高さ、タイトルバーの配色、-h の出力先)。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
-i-slint-backend-testing = "=1.19.1"
+# 画面を出さずに動かす。renderer-software は、画面なしで描いた画像 (スナップショット) を撮るため。
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
+tempfile = "3"
 
 [build-dependencies]
 slint-build = "=1.19.1"

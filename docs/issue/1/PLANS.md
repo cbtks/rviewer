@@ -1,8 +1,8 @@
 # issue #1: xviewer を Rust で再実装する
 
-- 状態: 実行中 <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
+- 状態: 完了 (2026-12-11。PR 2 のマージ待ち)
 - issue: https://github.com/cbtks/rviewer/issues/1
-- ブランチ: `feature/issue1-rust-rewrite`
+- ブランチ: `feature/issue1-rust-rewrite` (PR 1、マージ済み)、`feature/issue1-ui` (PR 2)
 - 作成: 2026-12-10
 
 ## 背景と目的
@@ -523,7 +523,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - `~/.ssh` と本物の ssh-agent に触れない (rmemo の CLAUDE.md と同じ決まり)。
 - 完了条件: `cargo test -p rviewer-core --features testkit remote` と `cargo test -p rviewer-core sshconfig::` が PASS。`make check-windows` が通る。
 
-### S11. UI のモデル層 (状態機械)  [ ] 未着手
+### S11. UI のモデル層 (状態機械)  [x] 完了
 - 担当: general-purpose
 - 依存: S5、S7、S9、S10
 - 対象: `crates/rviewer-core/src/model/` (Slint に依存しない)
@@ -550,7 +550,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - git は `file://`、ssh は偽の View を使う。
 - 完了条件: `cargo test -p rviewer-core model::` が PASS。
 
-### S12. UI (Slint): メイン ウィンドウ  [ ] 未着手
+### S12. UI (Slint): メイン ウィンドウ  [x] 完了
 - 担当: general-purpose
 - 依存: S11
 - 対象: `crates/rviewer/ui/*.slint`、`crates/rviewer/src/`
@@ -571,7 +571,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - UI の結合テスト (`i-slint-backend-testing` で画面を出さずに動かす): 起動、ローカル リソースの表示、ファイルを開く要求の 3 件。
 - 完了条件: `make build` と `make test` が通る。`RVIEWER_DIR=$(mktemp -d) make run` で、ローカル リソースと `file://` の git リソースの閲覧、ファイルを開く操作、F5 ができる。メインが目で見て確かめ、結果を進捗ログに書く。
 
-### S13. UI (Slint): ダイアログ  [ ] 未着手
+### S13. UI (Slint): ダイアログ  [x] 完了
 - 担当: general-purpose
 - 依存: S12
 - 対象: `crates/rviewer/ui/dialogs.slint`、`crates/rviewer/src/dialogs.rs`
@@ -592,7 +592,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - 文言は xviewer と同じにする (`xviewer` の部分は `rviewer` に変える)。
 - 完了条件: `make test` が通る。`make run` で各ダイアログを開き、OK と取り消しの両方を試す。「参照...」でフォルダを選んで結果が欄に入ることも確かめる (U7。入らなければ利用者に報告し、rmemo の自作ダイアログへの切り替えを相談する)。結果をメインが進捗ログに書く。
 
-### S14. UI (Slint): 外観、ウィンドウ、設定の保存  [ ] 未着手
+### S14. UI (Slint): 外観、ウィンドウ、設定の保存  [x] 完了
 - 担当: general-purpose
 - 依存: S13
 - 対象: `crates/rviewer/ui/theme.slint`、`crates/rviewer/src/` (外観、ウィンドウ、保存)
@@ -614,13 +614,13 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - 終了して起動し直したときに、大きさ、分割、最後の場所が戻る。
   - `PREFIX=<一時ディレクトリ> make install` / `make uninstall` が通る。
 
-### S15. テスト全件と Windows 向けビルド  [~] 実行中
+### S15. テスト全件と Windows 向けビルド  [x] 完了
 - 担当: メイン
 - 依存: S14
 - 作業: `make check`、`make test`、`make check-windows`
 - 完了条件: すべて通る。失敗があれば原因を特定し、該当するステップに戻る。
 
-### S16. 手動確認 (Ubuntu と Windows 11)  [ ] 未着手
+### S16. 手動確認 (Ubuntu と Windows 11)  [x] 完了
 - 担当: メイン (Ubuntu)、利用者 (Windows 11)
 - 依存: S15
 - 作業
@@ -632,13 +632,13 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - ⏸ 利用者確認: Windows 11 の実機での確認結果をもらう。
 - 完了条件: 両 OS の確認の一覧がすべて済み、不具合は直したか、非スコープ / 別件として記録した。
 
-### S17. レビュー  [ ] 未着手
+### S17. レビュー  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S16
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を記録する。
 - 完了条件: 対応していない指摘が無い。直した場合は S15 をやり直し、すべて通る。
 
-### S18. ドキュメント  [ ] 未着手
+### S18. ドキュメント  [x] 完了
 - 担当: general-purpose
 - 依存: S17
 - 対象: `README.md`、`CLAUDE.md`
@@ -651,7 +651,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - CLAUDE.md: S3 で書いた内容を、実装の結果に合わせて直す。
 - 完了条件: README と CLAUDE.md に書いたコマンド、パス、設定項目が、実装と一致している。
 
-### S19. PR 発行  [~] 実行中
+### S19. PR 発行  [x] 完了
 - 担当: メイン
 - 依存: S18
 - 作業:
@@ -665,7 +665,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - ⏸ 利用者確認: push と PR 作成の前に、コミットの一覧と PR 本文の案を見せて承認を得る。
 - 完了条件: PR の URL を進捗ログに書いた。
 
-### S20. 後始末  [ ] 未着手
+### S20. 後始末  [x] 完了
 - 担当: メイン
 - 依存: S19
 - 作業: 非スコープの項目と、作業中に見つけた別件の不具合を issue にするかを利用者に確かめ、承認されたものを起票する。比較で却下した案は対象外。
@@ -704,6 +704,22 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S18 (PR 1 の分): CLAUDE.md を今の実装に合わせた (モジュールの表、守ること、環境変数、rmemo からコピーしたコードの表)。rviewer crate の rmemo 由来のファイルに、コピー元の先頭のコメントを足した。
 - 2026-12-10 S9: 利用者が、text モードで HTML に見える行が段落とつながる場合の違いを、違いとして許容すると決めた。
 - 2026-12-10 S19 (PR 1): 利用者が push と PR 1 の作成を承認した。PR 1: https://github.com/cbtks/rviewer/pull/2 。PR 2 (UI) は、PR 1 のマージ後に `main` から続ける。
+- 2026-12-10 S19 (PR 1): PR #2 がマージされた (`15f8382`)。PR 2 用に `feature/issue1-ui` を `main` から作った。
+- 2026-12-10 S11: `rviewer-core::model` (汎用の平らなツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` トレイト、状態機械 `App`) を作った (53 件)。入力 `Input` を受けて `Update` (行の差分 `Patch` / `Replace`、ステータス、待ち、要求、別スレッドの仕事、保存) を返す。時計は `advance(now_ms)` で知らせる。xviewer の test_gui.py の状態遷移の件 (#14 の 5 件、#16 の 8 件、F5 など) を移し、外観・WM_CLASS・メニューの見た目の件は S12〜S14 に回した。U4 で xviewer と変えた動き: 何も選んでいないときの ↑↓ は端を選ぶ、Home / End / PageUp / PageDown を足した、リソース行のダブルクリックは何もしない、「...」と「(読めません)」は選べない、→ は閉じていて子があるときだけ開く、パスワードの文言から「鍵のパスフレーズ」を外した、リソースの削除でも SSH の接続とパスワードを捨てる。テスト全件 (core 357 件)、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S12: メイン ウィンドウ (メニュー、ボタン列、分割ペイン、2 つのツリー、場所、ステータス、右クリックのメニュー、クリップボード、終了時の大きさと分割の保存) を作った。core の model は変えていない。画面なしのテスト 17 件。画面なしで描いたスナップショット 5 枚 (起動直後、フォルダを開いた状態、ブランチ一覧、右クリックのメニュー、ダーク) をメインが見て、配置、アイコン、選択の色、ダークの配色を確かめた。実ウィンドウは X11 と Wayland で起動してエラーが無いことまで確かめた。xdotool が無く、実ウィンドウでのクリックは確かめられていない (S16 で確かめる)。ダイアログ系の要求は S13 まで仮の扱い。起動時の大きさと分割の復元、メニューからの外観の切り替えは S14 の分を先に入れた。処理が終わってもステータスが「読み込み中...」のまま残るのは xviewer と同じ。テスト全件、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S13: ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About と `AboutSlint`、エラー) を窓の中の膜で作った。入力の検証は core の `model::form` (6 件)。画面なしのテスト 13 件を足した (rviewer 32 件、core 363 件)。スナップショット (追加ダイアログ、ホスト鍵、About のライトとダーク) をメインが見て確かめた。xviewer との違い: 入力エラーは別のダイアログでなくダイアログ内の赤字、About は別窓でなく膜。「参照...」(rfd) は、ポータルのダイアログが開くところまで確かめた。フォルダを選んで欄に入るところは人の操作が要るので、S16 で確かめる。キーボードだけでの種別のラジオの切り替えは無い (マウスか Tab)。
+- 2026-12-10 S14: 外観の追従 (system のとき 2 秒ごとに別スレッドで判定、判定できなければ保つ。起動時だけ UI スレッドで 1 回読む)、Windows のタイトル バーとメニューのダーク化 (rmemo の `apply_chrome`)、ウィンドウのアイコン、終了時の保存と `close_all`、`-h` / `-V` (Windows は親のコンソールに付けて出す) を作った (rviewer 45 件)。X11 の実窓で、閉じる操作で大きさと分割が config.json に保存され、起動し直すと戻ることを確かめた。`PREFIX` を一時ディレクトリにした `make install` / `make uninstall` が通った。メインが `rviewer -V` / `-h` の出力を確かめた。Windows の実機と、Wayland の実窓での操作は未確認 (S16)。
+- 2026-12-10 S15: テスト全件 (rviewer 45 件、core 363 件)、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S16: 確認の一覧を `docs/issue/1/CHECKLIST.md` に作った (Ubuntu 17 項目、Windows 8 項目)。Windows 向けの release の exe をクロス ビルドした (`target/x86_64-pc-windows-gnu/release/rviewer.exe`、約 46 MB、Windows に標準の DLL だけを使う)。マウスとキーを実窓に送る道具がこの環境に無いので、Ubuntu の操作の確認も利用者に頼む。
+- 2026-12-10 S16 (1 回目の結果): 利用者が CHECKLIST.md に記入した。Ubuntu は U10、U14 以外の 15 項目が OK。U10: CapsLock を Ctrl にしていると CapsLock+Q で終了できない (本当の Ctrl+Q、メニュー、閉じるボタンと、大きさの保存は OK)。rmemo の `winit_hook` の ModifiersChanged の処理を写して直す。U14: `RVIEWER_DIR` に known_hosts ができない。書く場所は `config_dir()/known_hosts` で正しいので、試したホストが `~/.ssh/known_hosts` に載っていて確認が出なかった可能性がある (利用者に確認中)。W1: Windows では窓が黒いまま何も操作できない (クロス ビルドの exe も Windows でビルドした exe も同じ)。W2〜W8 は確かめられていない。Ubuntu 側では原因が分からないので、rmemo に倣ってエラーログ (`error.log`、パニックのフック、`RVIEWER_DEBUG=1` で起動の段階を記録) を足し、利用者に実機で記録を取ってもらう。
+- 2026-12-10 S16: U10 の修正 (`winit_hook.rs`、rmemo から写した) と、エラーログ (`errlog.rs`、rmemo から写した。パニックのフック、`RVIEWER_DEBUG=1` で起動の段階、Input の種類、仕事、外観の判定、Windows の API の戻り値) を足した (rviewer 53 件)。Linux で error.log に起動の段階が書かれることを確かめた。Windows 向けの release の exe を作り直し、利用者に記録を取ってもらう。
+- 2026-12-10 S16: 利用者の回答。U14 は動きに問題なく、CHECKLIST.md の期待する結果の書き方の誤り (確認が出たときだけ書かれることを書いていなかった) だったので、項目を直して OK にした。W1 の「黒い窓」は、見出しが「rviewer」のアプリの窓で中が真っ黒 (コンソール窓ではない)。error.log の記録を待つ。
+- 2026-12-10 S16: W1 の切り分け。新しい exe は、`RVIEWER_DIR` と `RVIEWER_DEBUG=1` を付けても、どちらか一方を外しても、正しく描画された。前回と同じコミット (`d4e224a`) から作り直した exe も正しく描画された。前回の黒い窓は再現せず、一時的な状態によるものと判断した。原因は分からないまま。また起きたら `RVIEWER_DEBUG=1` の error.log で調べる。利用者が W2 以降を確かめる。
+- 2026-12-10 S16: 利用者が W1〜W8 (Windows 11) を確かめ、すべて OK。U10 (CapsLock+Q) の修正も確かめた。Ubuntu 17 項目、Windows 8 項目がすべて OK になった。
+- 2026-12-10 S17: `/code-review` (high) で PR 2 の差分 (`main...HEAD`) をレビューした。指摘 8 件のうち 7 件を直した (再現するテストを先に書いた。rviewer 56 件、core 368 件)。(1) ツリーの空いた所のクリックで model のフォーカスが変わらない → ツリーの `focus-gained` で `Input::Focus` を送る。(2) 選ばれていない git 行の開閉の印のクリックで閉じたままになる → 選択で一覧が開く行は印で反転させない (xviewer も最終的に開く)。(4) 待ち行列の次のダイアログでフォーカスが取れない → 閉じた後に 0ms の Timer で出す。(5) 捨てた結果の後にステータスが「読み込み中...」のまま → busy が 0 になったら「準備完了」に戻し、「<名前> を開いています...」を上書きしない (xviewer にも同じ問題があった)。(6) 膜の色の直書き → 配色に `scrim` を足した (18 キー)。(7) ポートの検査 → ASCII の数字で 1〜65535 (範囲外の文言は新規)。(8) SSH のフォルダだけの編集で接続とパスワードを捨てる → `kind` / `host` / `port` / `url` が変わったときだけ捨てる。採らなかった指摘: (3) 選ばれている行を選び直すと右が取り直される。Tk 8.6 は同じ選択でも `<<TreeviewSelect>>` を出し、xviewer も取り直す (xviewer の app.py と test_gui.py に記述がある)。失敗後に選び直して取り直す使い方もあるので、xviewer に合わせて今のままにした。
+- 2026-12-10 S18 (PR 2 の分): README.md を xviewer の README の構成で書いた (必要なもの、ビルドと起動、使い方とキー、SSH、git、設定とキャッシュの場所、エラー ログ、Markdown の HTML の扱い、xviewer との違い、ライセンス)。CLAUDE.md を実装の結果に合わせた。書いたコマンド、パス、設定項目、キーは実装と突き合わせた。ついでに、errlog.rs の先頭のコメントの Windows のログの場所の誤り (正しくは `%LOCALAPPDATA%\rviewer\error.log`) と、SSH の追加ダイアログのヒント「鍵認証で接続できる必要があります」(ライブラリ版はパスワード認証もできるので削った) を直した。
+- 2026-12-11 S19 (PR 2): 利用者の承認を得て `feature/issue1-ui` を push し、PR 2 を作成した: https://github.com/cbtks/rviewer/pull/3 (`Closes #1`)。
+- 2026-12-11 S20: 利用者が選んだ 3 件を起票した: #4 (Windows で窓が黒いまま固まることがある)、#5 (CI)、#6 (Windows 向けの配布物)。ほかの範囲外の項目は起票しない。
 
 ## 改訂履歴
 
