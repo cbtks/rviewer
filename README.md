@@ -1,2 +1,306 @@
 # rviewer
-git/folder explorer
+
+ローカル ディレクトリ、リモート ディレクトリ (SSH)、git リポジトリ (GitHub / GitLab ほか、https / ssh) を
+ひとつの一覧で管理し、ツリーで中身を見るためのビューアです。
+[xviewer](https://github.com/cbtks/xviewer) (Python + tkinter) を、Rust と [Slint](https://slint.dev/) で作り直したものです。
+Ubuntu (Wayland / X11) と Windows 11 で動きます。
+
+## 必要なもの
+
+| もの | 用途 | 必須か |
+|---|---|---|
+| Rust (stable。Slint 1.19 が 1.95 以降を求める) | ビルド | 必須 |
+| Ubuntu のビルド用パッケージ | ビルド (下の「Ubuntu」) | Ubuntu でビルドするなら必須 |
+| git コマンド | git リポジトリの参照 | git を使うなら必須 (Windows は Git for Windows) |
+| ssh コマンド (OpenSSH) | SSH の `ssh` コマンド版 | 任意。SSH の既定はライブラリ版 (russh) で、`ssh` コマンドは要らない。`~/.ssh/config` に ProxyCommand があるホストと、`RVIEWER_SSH=openssh` のときだけ使う |
+| memo | テキスト ファイルを開くエディタ | 任意。無ければ Windows はメモ帳、Ubuntu は関連付けられたアプリ |
+| xdg-desktop-portal | 「参照...」のフォルダ選択 (Ubuntu) | 任意。GNOME なら入っている。無くても、フォルダは入力欄に直接書ける |
+| mingw-w64 (`gcc-mingw-w64-x86-64`) | Linux から Windows 向けにクロス ビルドするとき | 任意 |
+
+Markdown の変換 (comrak) と SSH (russh) は、ビルドに組み込まれます。別に入れるものはありません。
+
+## ビルドと起動
+
+### Ubuntu
+
+Ubuntu 26.04 LTS (Wayland) で確かめています。
+
+1. ビルドに必要なパッケージを入れる。
+
+   ```
+   sudo apt install build-essential pkg-config libfontconfig1-dev libfreetype-dev
+   ```
+
+   rviewer のビルドでは、これで足りました。[rmemo](https://github.com/cbtks/rmemo) の README にある `libxkbcommon-dev`、`libwayland-dev`、`libx11-xcb-dev`、`libxcb1-dev`、`libgl1-mesa-dev`、`libegl1-mesa-dev` は、この環境では入れずにビルドできました (実行時に読み込まれます)。ビルドが足りないと言われたら入れてください。
+2. Rust の toolchain を [rustup](https://rustup.rs/) で入れる。
+
+3. ソースを取得して、導入する。
+
+   ```
+   git clone https://github.com/cbtks/rviewer.git
+   cd rviewer
+   make install      # 例: make install PREFIX=/opt/local
+   ```
+
+既定では `~/.local` に導入するので、sudo は不要です。`~/.local/bin` が `PATH` に入っていない場合は、追加してください。
+
+導入するもの:
+
+- `$(PREFIX)/bin/rviewer`: 実行ファイル (リリース ビルド)
+- `$(PREFIX)/share/applications/io.github.cbtks.Rviewer.desktop`: アプリ一覧用の起動ファイル
+- `$(PREFIX)/share/icons/hicolor/` の下のアイコン (16〜256 px の PNG と SVG)
+
+アプリ一覧から起動し、ドックのアイコンを右クリックして「お気に入りに追加」でピン止めできます (一覧に出ないときはログインし直してください)。
+`make uninstall` で、入れたものをまとめて削除します (設定、キャッシュ、データは残ります)。
+
+導入せずに、リポジトリで次のようにも起動できます。
+
+```
+make build        # cargo build --workspace
+make run          # cargo run -p rviewer --
+```
+
+### コマンド ライン
+
+```
+rviewer [-h | --help] [-V | --version]
+```
+
+- `-h` / `--help`: 使い方を出します。設定ファイルとエラー ログのパスも出ます。
+- `-V` / `--version`: バージョンを出します。
+- 先頭の引数だけを見ます。それ以外の引数は無視して、通常どおり起動します。
+
+### Windows
+
+Windows 11 (x64) で確かめています。インストーラは用意していないので、自分でビルドします。
+
+1. [Git for Windows](https://gitforwindows.org/) を入れる (git のリポジトリを見るとき)。
+2. [rustup](https://rustup.rs/) で Rust の toolchain (stable、MSVC) を入れる。途中で案内される Visual Studio Build Tools (「C++ によるデスクトップ開発」) も入れる。
+3. PowerShell で、ソースを取得してビルドする。
+
+   ```
+   git clone https://github.com/cbtks/rviewer.git
+   cd rviewer
+   cargo build --release
+   ```
+
+4. できた `target\release\rviewer.exe` を、好きな場所に置いて起動する。
+
+コンソールの窓は出ません。`-h` / `-V` は、cmd や PowerShell から実行すると、その窓に出力します。
+アンインストールは `rviewer.exe` を消すだけです。`%APPDATA%\rviewer` と `%LOCALAPPDATA%\rviewer` は残るので、消したいときはこのフォルダも削除してください。
+SSH は、ライブラリ版 (既定) なら OpenSSH の `ssh` コマンドは要りません。ssh-agent は、Windows の OpenSSH の名前付きパイプ (OpenSSH Authentication Agent サービス) を使います。ProxyCommand があるホストを使うときだけ、OpenSSH クライアントが要ります。
+
+Linux から Windows 向けの exe を作ることもできます (動作は実機でしか確かめられません)。
+
+```
+rustup target add x86_64-pc-windows-gnu
+sudo apt install gcc-mingw-w64-x86-64
+cargo build --release --target x86_64-pc-windows-gnu
+# 出力: target/x86_64-pc-windows-gnu/release/rviewer.exe
+make check-windows        # ビルドせずに、check と clippy だけを行う
+```
+
+## 使い方
+
+### リソースの追加
+
+メニュー「ファイル」→「リソースを追加...」(Ctrl+N)、左の「追加」ボタン、リソースの一覧の空いた所のダブルクリックで、リソースを登録します。
+種別を選び、入力欄に書いて OK を押します (Enter で OK、Esc でキャンセルです)。
+
+- ローカル ディレクトリ: フォルダ。「参照...」で OS のフォルダ選択を開けます。フォルダが無いときは「このまま登録しますか?」と確かめます。
+- リモート ディレクトリ (SSH): 接続先 (`user@host` や `~/.ssh/config` の Host 名)、ポート (1 から 65535。空なら `~/.ssh/config` の `Port`、無ければ 22)、フォルダ (空なら `~`)。
+- git リポジトリ: URL (`https://github.com/owner/repo.git`、`git@gitlab.com:group/repo.git` など)。入力すると、`判定: GitHub / https / github.com` のように、サービス、プロトコル、ホストを下に出します。
+- 表示名: 空にすると自動で決めます。ローカルはフォルダ名、SSH は `ホスト:フォルダ名` (フォルダが空なら `ホスト:~`)、git はリポジトリ名です。
+
+入力に誤りがあるときは、ダイアログの中に赤字で出ます。
+「リソースを編集...」(左の「編集」) で変更、「リソースを削除」(左の「削除」) で削除 (確認が出ます。ファイルそのものは削除しません)、「↑」「↓」で並べ替えます。
+編集で接続先 (種別、ホスト、ポート、URL) を変えると、記憶した場所と、SSH の接続とパスワードを捨てます。
+
+### ツリーの操作
+
+- ローカル / SSH のリソースを選ぶと、右にフォルダのツリーが出ます。フォルダは開いたときに読み込みます。
+- git リポジトリを選ぶとブランチの一覧が出ます。ブランチを選ぶと右にツリーが出ます。main と master は先頭に並びます。
+  - ブランチの一覧は、リポジトリの行で ← / Enter / Space を押すか、開閉の印 (▾) をクリックすると閉じます。ブランチの行からは ← を 2 回押します (1 回目でリポジトリの行へ移ります)。
+  - 閉じた一覧は、開閉の印 (▸) のクリックか → / Enter で開きます。
+  - リポジトリの行を右クリック →「ブランチ一覧を更新」で、ブランチの一覧を取り直します。右の表示はそのままです。
+  - 表示中のブランチがリモートで消えていたときは、前回の内容を表示したまま、一覧の行に「(リモートにありません)」が付きます。
+- 最後に選んでいたフォルダ (git はブランチも) をリソースごとに記憶し、次に選んだときにそこまで開きます。起動し直しても戻ります。
+- F5 で再読み込みします (git は表示中のブランチの最新を取得し直します)。「表示」→「隠しファイルを表示」で、隠しファイルの表示を切り替えます。
+
+キー操作 (リソースの一覧とファイルのツリーで共通です。クリックしたほうに入力が向きます)。
+
+| キー | 動作 |
+|---|---|
+| ↑ / ↓ | 前 / 次の行を選ぶ (何も選んでいないときは、↑ で最後の行、↓ で最初の行) |
+| ← | 開いているフォルダ (ブランチ一覧) なら閉じる。閉じている (または子が無い) ときは親の行へ移る |
+| → | 閉じていて子があるときだけ開く |
+| Home / End | 最初 / 最後の行を選ぶ |
+| PageUp / PageDown | 1 ページ分、上 / 下へ移る |
+| Space | 開閉する |
+| Enter | リソースの一覧: 開閉する。ファイルのツリー: ファイルを開く (フォルダは開閉する) |
+| F5 | 再読み込み |
+| Ctrl+N | リソースを追加 |
+| Ctrl+Q | 終了 |
+
+マウスでは、行のクリックで選択、開閉の印のクリックで開閉、ファイルのダブルクリックで開きます。ダイアログが開いている間は、下のツリーやメニューにキーもクリックも渡しません。
+
+### 右クリックのメニュー
+
+- git のリポジトリの行: 「ブランチ一覧を更新」
+- ファイルの行: 「開く」「パスをコピー」(リソースのルートからの相対パスをクリップボードに入れます)
+
+### ファイルの開き方
+
+ファイルはダブルクリック (または Enter) で開きます。ステータス バーに、何で開いたかが出ます。
+
+- Markdown (`.md`、`.markdown`、`.mdown`、`.mkd`、`.mkdn`): HTML に変換して、既定のブラウザで開きます。
+  - 元の Markdown の行番号を、各ブロック (コードは各行) の左に出します。「表示」→「Markdown に行番号を付ける」で切り替えます (既定はオン、設定に保存。次に開いたときから反映)。
+  - 相対パスの画像とリンクは、文書のフォルダが基準です (リモートのファイルはキャッシュに取り寄せたフォルダが基準)。
+  - `mermaid` のコード ブロックは Mermaid の図として描きます。詳しくは「Markdown の HTML の扱い」を見てください。
+- その他のテキスト: `memo` に渡します。「設定」→「テキストを開くコマンド...」で変えられます (`{file}` がファイルのパスに置き換わり、無ければ末尾に付けます。既定は `memo`)。コマンドが見つからないときは、Windows はメモ帳、Ubuntu は関連付けられたアプリ (`xdg-open`) で開きます。
+  - テキストかどうかは、拡張子とファイル名で決め、分からないときは先頭を読んで判断します (BOM があればテキスト、NUL があればテキストでなく、UTF-8 / Shift_JIS (cp932) / EUC-JP で読めればテキスト)。
+- テキスト以外: 拡張子に関連付けられたアプリで開きます (Windows は ShellExecute、Ubuntu は `xdg-open`)。
+
+SSH や git のファイルは、手元のキャッシュに元の名前で取り寄せてから開きます。開いた先で編集しても元には反映されません (閲覧用です)。
+
+### 外観とメニュー
+
+メニューは「ファイル」「表示」「設定」「ヘルプ」です。キーはラベルに併記しています。チェックは `✓`、ラジオは `●` (選んでいない項目は `○`) で表します。
+
+| メニュー | 項目 |
+|---|---|
+| ファイル | リソースを追加... (Ctrl+N) / リソースを編集... / リソースを削除 / 終了 (Ctrl+Q) |
+| 表示 | 再読み込み (F5) / 隠しファイルを表示 / Markdown に行番号を付ける / Markdown の HTML タグ (テキスト表示、安全なタグのみHTML表示、全てのタグをHTML表示(危険)) / 外観 (システムに合わせる、ライト、ダーク) |
+| 設定 | テキストを開くコマンド... |
+| ヘルプ | rviewer について |
+
+- 「外観」は、「システムに合わせる」(既定)、「ライト」、「ダーク」です。選ぶとすぐ切り替わり、次回以降も保たれます。
+  - 「システムに合わせる」は OS の設定に従い、起動中に OS 側を切り替えても 2 秒ほどで追従します。Windows は「アプリのモード」(設定 → 個人用設定 → 色)。Ubuntu は環境変数 `GTK_THEME`、GNOME の `color-scheme`、GTK テーマ名 (`dark` を含むか) の順に調べます。判定できないときは、今の外観を保ちます (起動時はライトです)。
+  - Windows では、タイトル バーとメニュー バー、プルダウン メニューも外観に合わせます。Ubuntu のタイトル バーは、ウィンドウ マネージャーの設定に従います。
+  - Markdown のプレビュー (ブラウザ) は、外観の設定に関係なく、ブラウザ側の設定に従います。
+- 「rviewer について」は、バージョンとライセンスを出します (Slint の表示を含みます)。
+- ウィンドウの大きさと、左右の分割の位置は、終了時に保存して、次の起動で戻します。位置は保存しません。
+
+## SSH について
+
+- 既定はライブラリ版 (russh) です。`ssh` コマンドは使いません。接続は使い回します。`~/.ssh/config` の `HostName`、`User`、`Port`、`IdentityFile`、`ProxyJump` を使います。
+  - 認証は、ssh-agent (Ubuntu は `SSH_AUTH_SOCK` のソケット、Windows は OpenSSH の名前付きパイプ) → 鍵ファイル (`IdentityFile`、無ければ `~/.ssh/` の `id_ed25519`、`id_ecdsa`、`id_rsa`、`id_dsa`) → パスワードの順に試します。
+  - パスワードが要るときはダイアログで尋ねます (メモリ上にだけ保持し、保存しません)。パスフレーズ付きの鍵は、パスフレーズを尋ねずに飛ばします (ssh-agent に入れておいてください)。
+  - ProxyJump (多段を含む) はライブラリ版で扱います。
+  - 未登録のホスト鍵は、指紋と種類を表示して確認し、「はい」と答えたときだけ、rviewer 専用の `known_hosts` (設定のフォルダ) に記録します。`~/.ssh/known_hosts` も参照しますが、そちらには書き込みません (Windows は `%USERPROFILE%\.ssh\known_hosts`)。
+  - 接続は 15 秒、認証は 20 秒、各操作は 30 秒で時間切れにします。
+- 次のときは `ssh` コマンド版を使います。このときはパスワードを入力できないので、鍵認証で繋がる必要があります。
+  - `~/.ssh/config` で、接続先 (または ProxyJump の途中のホスト) に ProxyCommand があるとき。
+  - 環境変数 `RVIEWER_SSH=openssh` を設定したとき。
+- リモートは POSIX の環境 (Linux など) を想定しています。
+
+## git について
+
+キャッシュに作業ツリーなしの clone (`git clone --bare --filter=blob:none`) を作り、ファイルの中身は開いたものだけ取り寄せます。
+認証は git に任せます (ssh は鍵 / ssh-agent、https は credential helper。Windows は Git Credential Manager)。
+GUI から呼ぶため、端末での入力は無効にしています (`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、ssh は `BatchMode=yes`)。パスワードを尋ねられる設定のリポジトリは、先に credential helper などで認証を済ませておいてください。
+
+## 設定とキャッシュの場所
+
+| | Ubuntu | Windows |
+|---|---|---|
+| 設定 (`config.json`、`known_hosts`) | `${XDG_CONFIG_HOME:-~/.config}/rviewer/` | `%APPDATA%\rviewer\` |
+| キャッシュ (git の clone、取り寄せたファイル、HTML) | `${XDG_CACHE_HOME:-~/.cache}/rviewer/` | `%LOCALAPPDATA%\rviewer\cache\` |
+| データ (`mermaid.min.js`、`error.log`) | `${XDG_DATA_HOME:-~/.local/share}/rviewer/` | `%LOCALAPPDATA%\rviewer\` |
+
+キャッシュの中は、`git/` (bare の clone)、`files/` (取り寄せたファイル)、`html/` (Markdown から作った HTML) です。キャッシュは消しても構いません。
+
+環境変数:
+
+| 名前 | 内容 |
+|---|---|
+| `RVIEWER_DIR` | 設定がこの直下、キャッシュが `$RVIEWER_DIR/cache`、データが `$RVIEWER_DIR/data` になります (テストや、実際の設定に触れずに試すとき用) |
+| `RVIEWER_SSH` | `openssh` にすると、SSH を `ssh` コマンド版にします |
+| `RVIEWER_DEBUG` | `1` にすると、起動の段階などの詳しい記録も `error.log` に書きます |
+
+### 設定ファイル (`config.json`)
+
+形式は xviewer と同じです。xviewer の `config.json` を `rviewer` の設定の場所に写せば、そのまま使えます (rviewer は xviewer の設定を読み書きしません)。書き込みは一時ファイルに書いてから置き換えます。主な項目は次のとおりです。
+
+| 項目 | 内容 |
+|---|---|
+| `resources` | リソースの一覧。各要素は `type` (`local` / `ssh` / `git`)、`name`、`path`、`host`、`port`、`url`、`id` |
+| `locations` | リソースの `id` ごとの最後の場所 (`path`、git は `branch` も) |
+| `show_hidden` | 隠しファイルを表示するか (既定 `false`) |
+| `markdown_line_numbers` | Markdown に行番号を付けるか (既定 `true`) |
+| `markdown_html` | `text` / `safe` / `raw` (既定 `safe`) |
+| `memo_command` | テキストを開くコマンド (既定 `memo`。`{file}` がファイルのパス) |
+| `appearance` | `system` / `light` / `dark` (既定 `system`) |
+| `geometry` | ウィンドウの大きさ `幅x高さ` (論理 px。位置は持たない) |
+| `sash` | 左右の分割の位置 |
+
+メニューの操作で書き換わるので、手で編集するときは rviewer を終了してからにしてください。
+
+### エラー ログ
+
+エラーとパニックは、標準エラー出力 (あれば) と、データの場所の `error.log` (Ubuntu は `~/.local/share/rviewer/error.log`、Windows は `%LOCALAPPDATA%\rviewer\error.log`) に追記します。Windows の GUI には標準エラー出力が無いので、不具合の調査はこのファイルを見ます。200 KB を超えると、後ろの 100 KB だけ残して縮めます。
+`RVIEWER_DEBUG=1` で起動すると、起動の段階、操作、仕事、外観の判定なども書きます。`rviewer -h` で、実際のパスを確かめられます。
+
+## Markdown の HTML の扱い
+
+Markdown を開くと、HTML にして `cache` の下の `html/` に書き、ブラウザで開きます。文書の中に書いた HTML タグの扱いを、「表示」→「Markdown の HTML タグ」で 3 つから選びます (既定は「安全なタグのみHTML表示」、設定に保存。次に開いたときから反映)。
+
+- 「テキスト表示」(`text`): HTML タグをすべて文字として表示します。
+- 「安全なタグのみHTML表示」(`safe`、既定): `<details>`、`<br>`、`<img width="...">` などは HTML として描きます。`<script>`、`onerror` などのイベント属性、`javascript:` の URL、`<iframe>` / `<object>`、フォームの送信は、ブラウザに止めさせます (CSP の `script-src` を、rviewer が head に置く nonce 付きの script だけに絞っています)。外部の画像 (`<img src="https://...">`) は読み込むので、そのとき外部と通信します。
+- 「全てのタグをHTML表示(危険)」(`raw`): HTML タグをすべてそのまま描きます。CSP も置きません。`<script>` やイベント属性も実行されるので、信頼できる文書にだけ使ってください。選ぶときに確認は出ません。他人のリポジトリやリモートの文書を開く前に、元の設定へ戻してください。
+- 「テキスト表示」と「安全なタグのみHTML表示」では、文書の中の `<meta` / `<base` を、タグとして働かせず文字として表示します (meta refresh で移動しません)。
+- どの設定でも、Markdown の記法で書いたリンクの `javascript:` などは無効になります。Mermaid の図と行番号は動きます。
+
+Mermaid の図 (言語名 `mermaid` のコード ブロック。大文字小文字は問いません) の `mermaid.js` は、次の順で選びます。
+
+- データの場所の `mermaid.min.js` (Ubuntu は `${XDG_DATA_HOME:-~/.local/share}/rviewer/`、Windows は `%LOCALAPPDATA%\rviewer\`) があれば、それを使います。
+- 無ければ CDN (jsDelivr、版は 11.4.1 に固定し SRI で検証) から読みます。CDN から読むのは Mermaid を含む文書を開くときだけで、そのときは外部と通信します。
+- オフラインで使うときは、先に置いておきます。
+  - Ubuntu: `mkdir -p ~/.local/share/rviewer && curl -L -o ~/.local/share/rviewer/mermaid.min.js https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js`
+  - Windows (PowerShell): `New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\rviewer"; curl.exe -L -o "$env:LOCALAPPDATA\rviewer\mermaid.min.js" https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js`
+- `make uninstall` は入れたファイルだけを消すので、`mermaid.min.js` は残ります。
+- mermaid.js を読めないとき (オフラインなど) は、図にならず原文が表示されます。
+- 図の配色は、開いたときのブラウザの明暗に合わせます (開き直すと反映されます)。
+
+## xviewer との違い
+
+利用者に見える違いです。
+
+- ウィンドウの位置は保存しません (大きさと分割の位置だけ保存します)。Wayland では位置を扱えないので、どちらの OS も同じにしています。
+- メニューのチェックとラジオは、OS の印ではなく、ラベルの `✓` / `●` で表します。
+- 入力エラーは、別のダイアログでなく、追加・編集のダイアログの中に赤字で出ます。「rviewer について」も、別の窓でなく窓の中に出ます。
+- SSH のポートは、1 から 65535 の数字だけを受け付けます。
+- ステータス バーは、処理が終わると「準備完了」に戻ります。
+- ツリーのキー操作に、Home / End / PageUp / PageDown を足しました。何も選んでいないときの ↑ / ↓ は端の行を選びます。リソースの行のダブルクリックは何もしません (空いた所のダブルクリックで追加します)。「...」と「(読めません)」の行は選べません。→ は、閉じていて子があるときだけ開きます。
+- SSH は、ProxyJump をライブラリ版で扱います (xviewer は `ssh` コマンドに回します)。パスフレーズ付きの鍵では、パスフレーズを尋ねません。
+- リソースを削除したときも、SSH の接続とパスワードを捨てます。
+- Markdown の出力は、行番号の位置と番号は xviewer と同じですが、細かな違いがあります。取り消し線が `<s>` でなく `<del>` になること、項目の先頭が生 HTML か Mermaid のときに改行が 1 つ入ること、`javascript:` のリンクは文字だけが残ること、「テキスト表示」で HTML に見える行が前後の行と別の段落になる場合があること。
+- ファイル名が UTF-8 でないときは、置き換えた文字で表示し、開けません。
+- 外部コマンドの失敗は、`<コマンド> が失敗しました (終了コード N): ...` の形で出します。
+- Windows のメニュー バーとプルダウン メニューも、ダークに合わせます。
+- エラー ログ (`error.log`) と、`RVIEWER_DEBUG` を足しました。
+
+## 開発
+
+```
+make build          # cargo build --workspace
+make test           # cargo test --workspace。画面は開かない
+make lint           # cargo fmt --check と cargo clippy -D warnings
+make check-windows  # Linux 上で Windows 向けの check と clippy
+```
+
+テストは `RVIEWER_DIR` を一時ディレクトリにして、実際の設定、`~/.ssh`、ネットワークに触れません。開発の手順と設計は [CLAUDE.md](CLAUDE.md) を見てください。構成は 2 つの crate です。
+
+```
+crates/rviewer-core/  GUI に依存しないロジック (設定、外観、View、git、SSH、Markdown、ファイルを開く、状態機械 model)
+crates/rviewer/       Slint の画面と実行ファイル
+```
+
+## ライセンス
+
+rviewer は MIT License です。詳細は [LICENSE](LICENSE) を参照。
+
+- UI には [Slint](https://slint.dev/) を、[Slint Royalty-free License](https://slint.dev/terms-and-conditions) (Royalty-free 2.0) の条件で使っています。ヘルプメニューの「rviewer について」(About) に、条件で求められる `AboutSlint` を表示しています。
+- SSH、`~/.ssh/config` の解析、Markdown の HTML 化、外観や起動まわりの一部は、同じ作者の [rmemo](https://github.com/cbtks/rmemo) (MIT) のコードを写して、rviewer 用に直したものです。コピー元は [CLAUDE.md](CLAUDE.md) に書いてあります。
+- `third_party/crossfont` は、crossfont 0.9.0 (Apache-2.0) を取り込んだものです。Wayland で窓の見出しの日本語が化けるのを防ぐために使う `sctk-adwaita` が crossfont 0.8 を求めますが、これは Slint の fontique と `fontconfig-sys` の版が合わず同時に使えません。そこで `[patch.crates-io]` で 0.9.0 に差し替えています。winit が crossfont 0.9 に対応したら外します。
+- ほかの依存ライブラリのライセンスは、それぞれの配布元を参照してください。

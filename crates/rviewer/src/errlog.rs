@@ -5,7 +5,7 @@
 //!
 //! Windows の GUI アプリ (`windows_subsystem = "windows"`) には標準エラー出力が無く、パニックや
 //! エラーが見えない。そのため、記録は両方の OS で、標準エラー出力 (あれば) と、データの場所の
-//! `error.log` (Windows は `%APPDATA%\rviewer\data\error.log`) へ追記する。ファイルは `MAX_BYTES` を
+//! `error.log` (`osdep::data_dir` の下。Windows は `%LOCALAPPDATA%\rviewer\error.log`) へ追記する。ファイルは `MAX_BYTES` を
 //! 超えたら、後ろの `KEEP_BYTES` だけ残して縮める。`RVIEWER_DEBUG=1` のときは、起動の段階などの
 //! 詳しい記録 (`debug`) も書く。ここでは決してパニックしない。
 
