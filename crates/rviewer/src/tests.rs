@@ -527,6 +527,31 @@ fn double_click_on_blank_area_of_resources_requests_add() {
     assert_eq!(t.ui.global::<Dlg>().get_kind(), 0);
 }
 
+#[test]
+fn clicking_blank_area_moves_model_focus() {
+    use rviewer_core::model::Pane;
+    let t = T::new(|root| vec![local(&sample_dir(root), "sample")]);
+    assert_eq!(t.shell.borrow().app().focus(), Pane::Resources);
+    // 右のツリーの空いた所のクリックで、モデルのフォーカスも右に移る
+    let el = t.element("file-tree");
+    let (p, sz) = (el.absolute_position(), el.size());
+    t.click((p.x + 80.0, p.y + sz.height - 40.0));
+    t.settle();
+    assert!(t.ui.get_file_focused());
+    assert_eq!(t.shell.borrow().app().focus(), Pane::Files);
+    // ダイアログを閉じると、右のツリーにフォーカスが戻る
+    t.open_add();
+    t.press(slint::platform::Key::Escape);
+    assert!(t.ui.get_file_focused());
+    // 左の空いた所をクリックすると、左に戻る
+    let el = t.element("res-tree");
+    let (p, sz) = (el.absolute_position(), el.size());
+    t.click((p.x + 80.0, p.y + sz.height - 40.0));
+    t.settle();
+    assert!(t.ui.get_res_focused());
+    assert_eq!(t.shell.borrow().app().focus(), Pane::Resources);
+}
+
 // ---------------------------------------------------------------- 選択行の追従スクロールと PageDown
 
 #[test]
@@ -650,6 +675,11 @@ fn dark_at_start() {
     assert_eq!(
         t.ui.global::<crate::Pal>().get_bg(),
         rgb(rviewer_core::appearance::palette(true).bg)
+    );
+    // ダイアログの膜の色も表から入る
+    assert_eq!(
+        t.ui.global::<crate::Pal>().get_scrim(),
+        rgb(rviewer_core::appearance::palette(true).scrim)
     );
 }
 
@@ -1353,6 +1383,53 @@ fn requests_wait_while_a_dialog_is_open() {
     t.press(K::Escape);
     assert_eq!(t.answers(), ["Password { ask: 7, password: None }"]);
     assert_eq!(t.dlg().get_kind(), 0);
+}
+
+#[test]
+fn queued_dialogs_take_focus_each_time() {
+    // 待たせた 2 つのエラー: 1 つ目を Enter で閉じたあと、2 つ目も Enter で閉じられる
+    let t = T::new(|_| Vec::new());
+    for m in ["1 つ目", "2 つ目"] {
+        t.shell.borrow_mut().show_request(Request::Error {
+            title: "rviewer".into(),
+            message: m.into(),
+        });
+    }
+    t.settle();
+    assert_eq!(t.dlg().get_message(), "1 つ目");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 2);
+    assert_eq!(t.dlg().get_message(), "2 つ目");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+}
+
+#[test]
+fn queued_password_dialogs_take_focus_each_time() {
+    // 待たせた 2 つのパスワード: 2 つ目の入力欄にフォーカスがあり、打った文字が入る
+    let t = T::new(|_| Vec::new());
+    let ask = |n| Request::AskPassword {
+        ask: n,
+        title: "SSH 認証".into(),
+        prompt: "srv\nパスワード:".into(),
+        retry: false,
+    };
+    t.shell.borrow_mut().show_request(ask(1));
+    t.shell.borrow_mut().show_request(ask(2));
+    t.settle();
+    t.type_text("a");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 3);
+    t.type_text("b");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(
+        t.answers(),
+        [
+            "Password { ask: 1, password: Some(\"a\") }",
+            "Password { ask: 2, password: Some(\"b\") }"
+        ]
+    );
 }
 
 // ---------------------------------------------------------------- スナップショット (見た目の確認用)

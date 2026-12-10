@@ -623,6 +623,39 @@ fn branch_list_toggle_by_indicator_and_enter() {
 }
 
 #[test]
+fn indicator_click_on_unselected_git_row_opens_it() {
+    // 選ばれていない git リソースの開閉の印のクリックは、開いた状態になる
+    // (xviewer では、選択の処理が印の開閉のあとに走り、一覧を開く)。
+    let mut h = H::new(vec![]);
+    let Some(w) = make_repo(&h.root, false) else {
+        return;
+    };
+    let res = git_res(&file_url(&w));
+    let loc = local("/nonexistent/x");
+    let mut cfg = Config::at(Os::Linux, &h.env);
+    cfg.add(res.clone());
+    cfg.add(loc.clone());
+    h.reset(cfg);
+    let (r, b) = (res_iid(&res.id), branch_iid(&res.id, "main"));
+    // 一覧を読み込んでから閉じ、別のリソースを選ぶ
+    h.click(Pane::Resources, &r);
+    h.pump();
+    h.key(KeyCode::Left);
+    assert!(!h.res_row(&r).unwrap().open);
+    h.click(Pane::Resources, &res_iid(&loc.id));
+    h.pump();
+    // 印のクリックで、開く (開いた直後に閉じない)
+    h.click_indicator(Pane::Resources, &r);
+    h.pump();
+    assert!(h.res_row(&r).unwrap().open);
+    assert!(h.res_row(&b).is_some());
+    assert_eq!(h.res_sel().as_deref(), Some(r.as_str()));
+    // 選ばれている行の印のクリックは、閉じる (反転)
+    h.click_indicator(Pane::Resources, &r);
+    assert!(!h.res_row(&r).unwrap().open);
+}
+
+#[test]
 fn branch_list_close_before_branch_chosen() {
     let mut h = H::new(vec![]);
     let Some(w) = make_repo(&h.root, false) else {
@@ -993,6 +1026,37 @@ fn busy_flag_and_status_follow_jobs() {
     assert_eq!(h.busy, [true, false]);
     assert_eq!(h.app.status().text, "t  (1 件)");
     assert!(!h.app.status().error);
+}
+
+#[test]
+fn status_is_neutral_after_a_discarded_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = local(dir.path().to_str().unwrap());
+    let mut h = H::new(vec![l.clone()]);
+    h.click(Pane::Resources, &res_iid(&l.id));
+    assert_eq!(h.app.status().text, "読み込み中...");
+    // 読み込み中にリソースを消す。結果は捨てられ、busy は 0 に戻る
+    h.input(Input::RemoveConfirmed(l.id.clone()));
+    h.pump();
+    assert!(!h.app.is_busy());
+    assert_eq!(
+        h.app.status(),
+        &Status {
+            text: "準備完了".into(),
+            error: false
+        }
+    );
+}
+
+#[test]
+fn specific_progress_text_is_not_overwritten() {
+    let (mut h, _l) = tree_h();
+    h.click(Pane::Files, "f:a.txt");
+    h.key(KeyCode::Enter);
+    assert!(h.app.is_busy());
+    assert_eq!(h.app.status().text, "a.txt を開いています...");
+    h.pump();
+    assert_eq!(h.app.status().text, "a.txt を memo で開きました");
 }
 
 #[test]
@@ -1542,7 +1606,7 @@ fn add_edit_remove_move_resources() {
     );
     h.pump();
 
-    // 編集: 名前だけなら場所を残す。接続先が変われば場所を捨て、接続も捨てる
+    // 編集: 名前だけなら場所を残す。フォルダが変われば場所を捨てる
     h.input(Input::Command(Command::Edit));
     assert!(matches!(h.requests.last(), Some(Request::EditResource(r)) if r.id == a.id));
     let mut cfg = h.app.config().clone();
@@ -1560,7 +1624,8 @@ fn add_edit_remove_move_resources() {
     moved.path = d.path().join("other").to_str().unwrap().into();
     h.input(Input::ResourceEdited(moved));
     assert!(!h.app.config().locations.contains_key(&a.id));
-    assert_eq!(h.backend.log(), [format!("drop:{}", a.id)]);
+    // local は接続を持たないので、フォルダが変わっても接続は捨てない (場所だけ捨てる)
+    assert!(h.backend.log().is_empty());
     h.pump();
 
     // 並べ替え
@@ -1612,6 +1677,42 @@ fn add_edit_remove_move_resources() {
     h.input(Input::Command(Command::Remove));
     h.input(Input::Command(Command::MoveUp));
     assert_eq!(h.requests.len(), n);
+}
+
+#[test]
+fn editing_only_the_folder_keeps_the_connection() {
+    let mut h = H::new(vec![]);
+    let mut a = ssh_res();
+    a.path = "/old".into();
+    h.input(Input::ResourceAdded(a.clone()));
+    h.backend.log.lock().unwrap().clear();
+    // フォルダだけ: 保存した場所は捨てるが、接続は捨てない
+    let mut cfg = h.app.config().clone();
+    cfg.location(&a.id).path = "x".into();
+    h.reset(cfg);
+    let mut e = a.clone();
+    e.path = "/new".into();
+    h.input(Input::ResourceEdited(e.clone()));
+    assert!(!h.app.config().locations.contains_key(&a.id));
+    assert!(h.backend.log().is_empty(), "{:?}", h.backend.log());
+    // 名前だけ: 場所も接続も残す
+    let mut cfg = h.app.config().clone();
+    cfg.location(&a.id).path = "x".into();
+    h.reset(cfg);
+    let mut e2 = e.clone();
+    e2.name = "別名".into();
+    h.input(Input::ResourceEdited(e2.clone()));
+    assert_eq!(h.app.config().locations[&a.id].path, "x");
+    assert!(h.backend.log().is_empty());
+    // 接続先が変われば、接続も捨てる
+    let mut e3 = e2.clone();
+    e3.host = "other@host".into();
+    h.input(Input::ResourceEdited(e3.clone()));
+    assert_eq!(h.backend.log(), [format!("drop:{}", a.id)]);
+    let mut e4 = e3.clone();
+    e4.port = "2222".into();
+    h.input(Input::ResourceEdited(e4));
+    assert_eq!(h.backend.log().len(), 2);
 }
 
 #[test]

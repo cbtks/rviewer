@@ -45,6 +45,11 @@ use super::tree::{Nav, Row, RowsChange, Step};
 /// 変更を保存するまでの遅れ (ミリ秒)。
 pub const SAVE_DELAY_MS: u64 = 1000;
 
+/// 仕事の実行中のステータス。
+const IDLE_STATUS_BUSY: &str = "読み込み中...";
+/// 何もしていないときのステータス (xviewer の起動時と同じ)。
+const IDLE_STATUS: &str = "準備完了";
+
 /// どちらのツリーか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
@@ -309,6 +314,9 @@ pub struct App {
     cur_branch: String,
     busy: usize,
     cursor_busy: bool,
+    /// いまのステータスは、仕事の内容を具体的に示す文言 (「<名前> を開いています...」など)。
+    /// 「読み込み中...」で上書きしない。
+    progress_status: bool,
     next_job: JobId,
     pending: HashMap<JobId, Pending>,
     next_ask: AskId,
@@ -341,12 +349,13 @@ impl App {
             cur_branch: String::new(),
             busy: 0,
             cursor_busy: false,
+            progress_status: false,
             next_job: 1,
             pending: HashMap::new(),
             next_ask: 1,
             asks: HashMap::new(),
             status: Status {
-                text: "準備完了".to_owned(),
+                text: IDLE_STATUS.to_owned(),
                 error: false,
             },
             location: String::new(),
@@ -472,11 +481,18 @@ impl App {
 
     // ================================================================ ステータスと保存
     fn set_status(&mut self, text: impl Into<String>, error: bool) {
+        self.progress_status = false;
         self.status = Status {
             text: text.into(),
             error,
         };
         self.out.status = Some(self.status.clone());
+    }
+
+    /// これから仕事を出す、と具体的に伝える文言。続く `submit` の「読み込み中...」で上書きしない。
+    fn set_progress(&mut self, text: impl Into<String>) {
+        self.set_status(text, false);
+        self.progress_status = true;
     }
 
     fn show_error(&mut self, msg: impl Into<String>) {
@@ -500,8 +516,8 @@ impl App {
             self.cursor_busy = busy;
             self.out.busy = Some(busy);
         }
-        if busy {
-            self.set_status("読み込み中...", false);
+        if busy && !self.progress_status {
+            self.set_status(IDLE_STATUS_BUSY, false);
         }
     }
 
@@ -554,6 +570,20 @@ impl App {
     }
 
     fn job_done(&mut self, r: JobResult) {
+        let had = self.pending.contains_key(&r.id);
+        self.job_done_inner(r);
+        // 結果を捨てた (世代が古い、リソースが消えた) などで、仕事が全部終わったのに
+        // 「読み込み中...」や進行中の文言が残ったら、中立の文言に戻す。
+        if had
+            && self.busy == 0
+            && self.asks.is_empty()
+            && (self.progress_status || self.status.text == IDLE_STATUS_BUSY)
+        {
+            self.set_status(IDLE_STATUS, false);
+        }
+    }
+
+    fn job_done_inner(&mut self, r: JobResult) {
         let Some(p) = self.pending.remove(&r.id) else {
             return;
         };
@@ -845,13 +875,15 @@ impl App {
         let Some(id) = self.row_id(pane, row) else {
             return;
         };
-        // Tk と同じ順 (選んでから開閉)。
+        // Tk と同じ順 (選んでから開閉)。ただし xviewer では、選択の処理 (`<<TreeviewSelect>>`) が印の開閉のあとに
+        // 走って一覧を開くので、選択で一覧を開く行の印のクリックは、結果として開いた状態になる。
+        let opens_on_select = pane == Pane::Resources && self.res_select_opens(&id);
         self.select_row(pane, &id);
         let tree = match pane {
             Pane::Resources => &self.res.tree,
             Pane::Files => &self.files.tree,
         };
-        if indicator && tree.has_children(&id) {
+        if indicator && tree.has_children(&id) && !opens_on_select {
             self.toggle_node(pane, &id);
         }
     }
@@ -977,6 +1009,17 @@ impl App {
     }
 
     // ================================================================ リソース一覧
+    /// この行を選ぶと、`on_res_select` が git リソースの一覧を開くか (同じリソースの中の選び直しは開閉に触れない)。
+    fn res_select_opens(&self, iid: &str) -> bool {
+        let Some(ResId::Resource(rid)) = resources::parse_iid(iid) else {
+            return false;
+        };
+        self.cfg
+            .get(rid)
+            .is_some_and(|r| r.kind == ResourceType::Git)
+            && !(self.res.sel_rid.as_deref() == Some(rid) && self.res.is_loaded(rid))
+    }
+
     /// リソース一覧の行を選んだとき (キー、クリック、プログラムからの選択のどれでも)。
     fn on_res_select(&mut self, iid: &str) {
         let Some(id) = resources::parse_iid(iid) else {
@@ -989,6 +1032,7 @@ impl App {
         };
         match id {
             ResId::Resource(_) if res.kind == ResourceType::Git => {
+                // 条件は `res_select_opens` と同じ
                 if prev.as_deref() == Some(rid.as_str()) && self.res.is_loaded(&rid) {
                     // 同じリソースの中での選び直し (← でブランチからリソースへ戻る、クリックし直す)。
                     // 開閉も右の表示も触らない。ブランチ一覧の取得に失敗していたときは、選び直しで取り直す。
@@ -1052,10 +1096,10 @@ impl App {
         if res.kind != ResourceType::Git {
             return;
         }
-        self.set_status(
-            format!("{}: ブランチ一覧を取得しています...", res.display_name()),
-            false,
-        );
+        self.set_progress(format!(
+            "{}: ブランチ一覧を取得しています...",
+            res.display_name()
+        ));
         self.load_branches(res, false);
     }
 
@@ -1087,12 +1131,17 @@ impl App {
         let Some(old) = self.cfg.get(&new.id).cloned() else {
             return self.resource_added(new);
         };
-        let changed = (new.kind, &new.path, &new.host, &new.port, &new.url)
-            != (old.kind, &old.path, &old.host, &old.port, &old.url);
+        // 接続を捨てるのは接続先が変わったときだけ (フォルダだけの編集では、接続と記憶したパスワードを残す)。
+        // 保存した場所は、フォルダが変わったときも捨てる。
+        let connection_changed = (new.kind, &new.host, &new.port, &new.url)
+            != (old.kind, &old.host, &old.port, &old.url);
+        let changed = connection_changed || new.path != old.path;
         let id = new.id.clone();
         self.cfg.replace(new);
         if changed {
             self.cfg.locations.remove(&id);
+        }
+        if connection_changed {
             self.backend.drop_resource(&id);
         }
         self.save_now();
@@ -1294,7 +1343,7 @@ impl App {
                 .open_file(view.as_ref(), &r, &options)
                 .map(JobOutput::Opened)
         });
-        self.set_status(format!("{name} を開いています..."), false);
+        self.set_progress(format!("{name} を開いています..."));
         let res = self.cur_res.clone();
         self.submit_new(JobKind::OpenFile { name }, None, work, res);
     }

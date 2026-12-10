@@ -84,6 +84,7 @@ export component MainWindow inherits Window {
     out property <bool> res-focused <=> res-tree.focused;
     callback res-clicked <=> res-tree.row-clicked;
     callback res-double-clicked <=> res-tree.row-double-clicked;
+    callback res-focus-gained <=> res-tree.focus-gained;
     callback res-blank-double-clicked <=> res-tree.blank-double-clicked;
     callback res-right-clicked <=> res-tree.row-right-clicked;
     callback res-ctx-activated <=> res-tree.ctx-activated;
@@ -106,6 +107,7 @@ export component MainWindow inherits Window {
     out property <bool> file-focused <=> file-tree.focused;
     callback file-clicked <=> file-tree.row-clicked;
     callback file-double-clicked <=> file-tree.row-double-clicked;
+    callback file-focus-gained <=> file-tree.focus-gained;
     callback file-blank-double-clicked <=> file-tree.blank-double-clicked;
     callback file-right-clicked <=> file-tree.row-right-clicked;
     callback file-ctx-activated <=> file-tree.ctx-activated;

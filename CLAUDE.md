@@ -65,7 +65,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env` | あり (rmemo から写した) |
 | `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
 | `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ) | あり |
-| `appearance` | 外観 (system / light / dark) の判定と配色 (17 キー)。判定の入力は `SystemProbe` で差し替える | あり |
+| `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
 | `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ | あり |
 | `gitrepo` | URL の判定、`Repo` (ls-remote、bare の部分 clone、fetch、ls-tree、cat-file) | あり |
 | `opener` | テキストの判定、memo、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
@@ -82,10 +82,10 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `build.rs` | `ui/app.slint` のコンパイル。release 以外では Slint のデバッグ情報を出す (テストの `ElementHandle` に要る) |
 | `ui/app.slint` | `MainWindow`: メニュー バー、ボタン列、自作の `Splitter`、2 つのツリー、場所の表示、ステータス バー。キーは全体の `FocusScope` だけで受ける |
 | `ui/tree.slint` | ツリーの共通部品 (`ListView` + `FocusScope`、行の高さ 22px、開閉の印、アイコン、選択、右クリックの `ContextMenuArea`) |
-| `ui/theme.slint`, `src/theme.rs` | 配色 (`Pal`、17 キー) と待ちの状態。色は `appearance::palette()` から入れる |
+| `ui/theme.slint`, `src/theme.rs` | 配色 (`Pal`、18 キー) と待ちの状態。色は `appearance::palette()` から入れる |
 | `ui/icons.slint` | 16x16 のアイコン (xviewer の図形と色。配色の表に無いので、ここだけ色を直接書く) |
 | `src/main.rs` | 起動。Config を読み、`SystemBackend` で `App` を作る。`windows_subsystem = "windows"`、app_id |
-| `src/shell.rs` | `Input` を `App::handle` に渡し、`Update` を画面に映す。仕事は別スレッドで実行して `invoke_from_event_loop` で戻す。行の差し替え (`Replace`) はクリックの処理の外に後回しにする |
+| `src/shell.rs` | `Input` を `App::handle` に渡し、`Update` を画面に映す。仕事は別スレッドで実行して `invoke_from_event_loop` で戻す。行の差し替え (`Replace`) はクリックの処理の外に後回しにする。ツリーがフォーカスを得たら `Input::Focus` で model に伝える。待ち行列の次のダイアログは、閉じた後に 0ms の `Timer` で出す (同期で出すと初期フォーカスが取れない) |
 | `src/menu.rs` | メニューの項目。ラベルにキーを併記し、チェックとラジオはラベルの `✓` / `●` で表す。アクセラレータは登録しない |
 | `src/keys.rs` | Slint のキーを `model::Key` に変える |
 | `src/clipboard.rs` | クリップボード (arboard) |

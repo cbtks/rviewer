@@ -29,6 +29,8 @@ export component Tree inherits Rectangle {
 
     callback row-clicked(int, bool);
     callback row-double-clicked(int);
+    // ツリーがキーボード フォーカスを得た (空いた所のクリックなど。行のクリックは row-clicked でも伝わる)。
+    callback focus-gained();
     callback blank-double-clicked();
     callback row-right-clicked(int, length, length);
     callback ctx-activated(int);
@@ -78,6 +80,10 @@ export component Tree inherits Rectangle {
     }
 
     fs := FocusScope {
+        focus-gained(reason) => {
+            root.focus-gained();
+        }
+
         lv := ListView {
             for row[i] in root.rows: Rectangle {
                 height: root.row-h;

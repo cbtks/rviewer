@@ -156,7 +156,7 @@ component Hint inherits Text {
 }
 
 export component DialogLayer inherits Rectangle {
-    background: #00000050;
+    background: Pal.scrim.with-alpha(0.314);
     visible: Dlg.kind != 0;
 
     // 下のものにクリックを渡さない

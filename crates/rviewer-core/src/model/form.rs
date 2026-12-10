@@ -85,9 +85,16 @@ pub fn check(form: &ResourceForm, orig_id: Option<&str>, os: Os, env: &Env) -> C
             if res.host.is_empty() {
                 return Check::Invalid("接続先を指定してください。".to_owned());
             }
-            // Python の `str.isdigit()` に合わせ、Unicode の数字も数字とみなす。
-            if !res.port.is_empty() && !res.port.chars().all(char::is_numeric) {
-                return Check::Invalid("ポートは数字で指定してください。".to_owned());
+            // 数字は ASCII だけ (全角や他の文字体系の数字は、ライブラリ版で黙って既定のポートになる)。
+            if !res.port.is_empty() {
+                if !res.port.chars().all(|c| c.is_ascii_digit()) {
+                    return Check::Invalid("ポートは数字で指定してください。".to_owned());
+                }
+                if !res.port.parse::<u16>().is_ok_and(|p| p >= 1) {
+                    return Check::Invalid(
+                        "ポートは 1 から 65535 の数字で指定してください。".to_owned(),
+                    );
+                }
             }
         }
         ResourceType::Git => {
@@ -190,6 +197,39 @@ mod tests {
         assert_eq!(r.port, "2222");
         f.port = String::new();
         assert!(matches!(check(&f, None, Os::Linux, &e), Check::Ok(_)));
+    }
+
+    #[test]
+    fn port_must_be_ascii_digits_in_range() {
+        let tmp = tempfile::tempdir().unwrap();
+        let e = env(tmp.path());
+        let mut f = form(ResourceType::Ssh);
+        f.host = "srv".into();
+        // 全角、他の文字体系の数字は受け付けない
+        for bad in ["２２", "٢٢", "²"] {
+            f.port = bad.into();
+            assert_eq!(
+                invalid(check(&f, None, Os::Linux, &e)),
+                "ポートは数字で指定してください。",
+                "{bad}"
+            );
+        }
+        // 範囲外
+        for bad in ["0", "00", "65536", "99999", "99999999999999999999"] {
+            f.port = bad.into();
+            assert_eq!(
+                invalid(check(&f, None, Os::Linux, &e)),
+                "ポートは 1 から 65535 の数字で指定してください。",
+                "{bad}"
+            );
+        }
+        for ok in ["1", "22", "065535", "65535"] {
+            f.port = ok.into();
+            assert!(
+                matches!(check(&f, None, Os::Linux, &e), Check::Ok(_)),
+                "{ok}"
+            );
+        }
     }
 
     #[test]

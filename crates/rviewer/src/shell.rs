@@ -226,6 +226,10 @@ pub struct Shell {
     dialog: Option<Active>,
     /// ダイアログを出している間に届いた要求 (閉じたら順に出す)。
     queued: VecDeque<Request>,
+    /// 閉じた直後か (次のダイアログはイベント ループの次の回に出す。`close_dialog` と `schedule_queued`)。
+    just_closed: bool,
+    /// 待たせた要求を次の回に出すタイマー。
+    queue_timer: Timer,
     /// 「参照...」の通し番号。古い答え (ダイアログを閉じた後など) は捨てる。
     pick_serial: u64,
     /// ダイアログの答えとして `App` に渡した入力の記録 (テスト用。`Debug` の文字列)。
@@ -267,6 +271,8 @@ impl Shell {
             menu: None,
             dialog: None,
             queued: VecDeque::new(),
+            just_closed: false,
+            queue_timer: Timer::default(),
             pick_serial: 0,
             #[cfg(test)]
             answers: Vec::new(),
@@ -526,7 +532,9 @@ impl Shell {
     // ================================================================ ダイアログ
     /// ダイアログを出す。すでに出していれば、閉じるまで待たせる。
     fn open_dialog(&mut self, ui: &MainWindow, req: Request) {
-        if self.dialog.is_some() {
+        // 閉じた直後に同じ回で次を出すと、`Dlg.kind` が同じ値に戻るだけで `if` の中身が作り直されず、
+        // 入力欄の `take-focus` が走らない。そのため、閉じた直後の要求は次の回に回す。
+        if self.dialog.is_some() || self.just_closed || !self.queued.is_empty() {
             self.queued.push_back(req);
             return;
         }
@@ -538,6 +546,8 @@ impl Shell {
         self.dialog = None;
         self.pick_serial += 1;
         dialogs::clear(ui);
+        self.just_closed = true;
+        self.schedule_queued();
         match self.app.focus() {
             Pane::Resources => ui.invoke_focus_res(),
             Pane::Files => ui.invoke_focus_file(),
@@ -545,12 +555,22 @@ impl Shell {
     }
 
     /// 閉じたあと、待たせていた要求を出す (答えの処理で新しい要求が出ていれば、その後に)。
-    fn next_queued(&mut self, ui: &MainWindow) {
-        if self.dialog.is_none()
-            && let Some(req) = self.queued.pop_front()
-        {
-            self.open_dialog(ui, req);
-        }
+    /// イベント ループの次の回に出す (`open_dialog` の注を参照)。
+    fn schedule_queued(&mut self) {
+        let me = self.me.clone();
+        self.queue_timer
+            .start(TimerMode::SingleShot, Duration::ZERO, move || {
+                if let Some(shell) = me.upgrade() {
+                    let mut s = shell.borrow_mut();
+                    s.just_closed = false;
+                    if let Some(ui) = s.ui.upgrade()
+                        && s.dialog.is_none()
+                        && let Some(req) = s.queued.pop_front()
+                    {
+                        s.open_dialog(&ui, req);
+                    }
+                }
+            });
     }
 
     /// OK / はい / Enter。
@@ -609,7 +629,6 @@ impl Shell {
             self.answers.push(format!("{input:?}"));
             self.dispatch(input);
         }
-        self.next_queued(&ui);
     }
 
     /// キャンセル / いいえ / Esc。
@@ -653,7 +672,6 @@ impl Shell {
             self.answers.push(format!("{input:?}"));
             self.dispatch(input);
         }
-        self.next_queued(&ui);
     }
 
     /// 「参照...」。選び終わるまで、ほかの操作はできない (膜が止める)。
@@ -811,6 +829,15 @@ fn wire(ui: &MainWindow, shell: &Handle) {
                 });
             }
         });
+        // `Shell` の中から焦点を動かした (`close_dialog` など) ときは、すでに `App` の焦点に合っているので、
+        // 借りられなければ何もしない。
+        let on_focus = with!(s, move || {
+            if let Some(s) = s.upgrade()
+                && let Ok(mut s) = s.try_borrow_mut()
+            {
+                s.dispatch(Input::Focus(pane));
+            }
+        });
         let on_blank = with!(s, move || {
             if let Some(s) = s.upgrade() {
                 s.borrow_mut()
@@ -831,6 +858,7 @@ fn wire(ui: &MainWindow, shell: &Handle) {
             Pane::Resources => {
                 ui.on_res_clicked(on_click);
                 ui.on_res_double_clicked(on_double);
+                ui.on_res_focus_gained(on_focus);
                 ui.on_res_blank_double_clicked(on_blank);
                 ui.on_res_right_clicked(on_right);
                 ui.on_res_ctx_activated(on_ctx);
@@ -838,6 +866,7 @@ fn wire(ui: &MainWindow, shell: &Handle) {
             Pane::Files => {
                 ui.on_file_clicked(on_click);
                 ui.on_file_double_clicked(on_double);
+                ui.on_file_focus_gained(on_focus);
                 ui.on_file_blank_double_clicked(on_blank);
                 ui.on_file_right_clicked(on_right);
                 ui.on_file_ctx_activated(on_ctx);

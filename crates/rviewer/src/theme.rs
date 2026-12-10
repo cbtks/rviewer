@@ -30,6 +30,7 @@ fn fill(g: &Pal<'_>, p: &Palette) {
     g.set_close_hot_bg(rgb(p.close_hot_bg));
     g.set_hint_fg(rgb(p.hint_fg));
     g.set_error_fg(rgb(p.error_fg));
+    g.set_scrim(rgb(p.scrim));
 }
 
 /// 暗いか明るいかの配色を当てる。
