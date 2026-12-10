@@ -47,3 +47,34 @@
 | W6 | cmd や PowerShell から `rviewer.exe -h` / `-V` | 使い方 (設定ファイルのパス) とバージョンが出る | |
 | W7 | 大きさと分割の保存と復元、日本語の表示 | U10、U17 と同じ | |
 | W8 | 名前に `\` や `:` を含むファイルがある SSH / git のリソース (用意できれば) | 開こうとすると「不正なパスです」になり、キャッシュの外に書かれない | |
+
+
+  1. exe を作り直したので、/home/chiba/git/rviewer/target/x86_64-pc-windows-gnu/release/rviewer.exe をもう一度
+     Windows に写す。
+  2. PowerShell で、次の 2 つを設定してから .\rviewer.exe で起動する。
+  $env:RVIEWER_DIR = "$env:TEMP\rviewer-try"
+  $env:RVIEWER_DEBUG = "1"
+  3. 10 秒ほど待ってから窓を閉じる。閉じられなければタスク マネージャーで終了する。
+
+  可能なら、$env:SLINT_BACKEND = "winit-software"
+  も設定してもう一度起動し、窓が正しく描かれるかを教えてください。
+
+
+どれが効いたかを切り分けるため、次の 2 通りで起動して、それぞれ描画されるか教えてください。
+
+A. RVIEWER_DEBUG を外す
+新しい PowerShell で、次のように起動します。
+$env:RVIEWER_DIR = "$env:TEMP\rviewer-try"
+.\rviewer.exe
+
+B. RVIEWER_DIR を付けず、前回と同じ設定で起動する
+$env:RVIEWER_DEBUG = "1"
+.\rviewer.exe
+- この起動では、普段の設定 (%APPDATA%\rviewer\config.json) を読み、エラーログを %LOCALAPPDATA%\rviewer\data\error.log に書きます。
+- 黒くなった場合は、次の 2 つを送ってください。
+  - この error.log の中身
+  - config.json の中身 (SSH のホスト名などで見せたくない部分は伏せてかまいません)
+
+
+/tmp/claude-1000/s/101604924707/scratchpad/win/rviewer-old.exe
+

@@ -714,6 +714,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S16 (1 回目の結果): 利用者が CHECKLIST.md に記入した。Ubuntu は U10、U14 以外の 15 項目が OK。U10: CapsLock を Ctrl にしていると CapsLock+Q で終了できない (本当の Ctrl+Q、メニュー、閉じるボタンと、大きさの保存は OK)。rmemo の `winit_hook` の ModifiersChanged の処理を写して直す。U14: `RVIEWER_DIR` に known_hosts ができない。書く場所は `config_dir()/known_hosts` で正しいので、試したホストが `~/.ssh/known_hosts` に載っていて確認が出なかった可能性がある (利用者に確認中)。W1: Windows では窓が黒いまま何も操作できない (クロス ビルドの exe も Windows でビルドした exe も同じ)。W2〜W8 は確かめられていない。Ubuntu 側では原因が分からないので、rmemo に倣ってエラーログ (`error.log`、パニックのフック、`RVIEWER_DEBUG=1` で起動の段階を記録) を足し、利用者に実機で記録を取ってもらう。
 - 2026-12-10 S16: U10 の修正 (`winit_hook.rs`、rmemo から写した) と、エラーログ (`errlog.rs`、rmemo から写した。パニックのフック、`RVIEWER_DEBUG=1` で起動の段階、Input の種類、仕事、外観の判定、Windows の API の戻り値) を足した (rviewer 53 件)。Linux で error.log に起動の段階が書かれることを確かめた。Windows 向けの release の exe を作り直し、利用者に記録を取ってもらう。
 - 2026-12-10 S16: 利用者の回答。U14 は動きに問題なく、CHECKLIST.md の期待する結果の書き方の誤り (確認が出たときだけ書かれることを書いていなかった) だったので、項目を直して OK にした。W1 の「黒い窓」は、見出しが「rviewer」のアプリの窓で中が真っ黒 (コンソール窓ではない)。error.log の記録を待つ。
+- 2026-12-10 S16: W1 の切り分け。新しい exe は、`RVIEWER_DIR` と `RVIEWER_DEBUG=1` を付けても、どちらか一方を外しても、正しく描画された。前回と同じコミット (`d4e224a`) から作り直した exe も正しく描画された。前回の黒い窓は再現せず、一時的な状態によるものと判断した。原因は分からないまま。また起きたら `RVIEWER_DEBUG=1` の error.log で調べる。利用者が W2 以降を確かめる。
 
 ## 改訂履歴
 
