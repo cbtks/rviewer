@@ -550,7 +550,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
     - git は `file://`、ssh は偽の View を使う。
 - 完了条件: `cargo test -p rviewer-core model::` が PASS。
 
-### S12. UI (Slint): メイン ウィンドウ  [~] 実行中
+### S12. UI (Slint): メイン ウィンドウ  [x] 完了
 - 担当: general-purpose
 - 依存: S11
 - 対象: `crates/rviewer/ui/*.slint`、`crates/rviewer/src/`
@@ -571,7 +571,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
   - UI の結合テスト (`i-slint-backend-testing` で画面を出さずに動かす): 起動、ローカル リソースの表示、ファイルを開く要求の 3 件。
 - 完了条件: `make build` と `make test` が通る。`RVIEWER_DIR=$(mktemp -d) make run` で、ローカル リソースと `file://` の git リソースの閲覧、ファイルを開く操作、F5 ができる。メインが目で見て確かめ、結果を進捗ログに書く。
 
-### S13. UI (Slint): ダイアログ  [ ] 未着手
+### S13. UI (Slint): ダイアログ  [~] 実行中
 - 担当: general-purpose
 - 依存: S12
 - 対象: `crates/rviewer/ui/dialogs.slint`、`crates/rviewer/src/dialogs.rs`
@@ -706,6 +706,7 @@ markdown-it (Rust) は試作していません。0.6.1 (2024-07) から更新が
 - 2026-12-10 S19 (PR 1): 利用者が push と PR 1 の作成を承認した。PR 1: https://github.com/cbtks/rviewer/pull/2 。PR 2 (UI) は、PR 1 のマージ後に `main` から続ける。
 - 2026-12-10 S19 (PR 1): PR #2 がマージされた (`15f8382`)。PR 2 用に `feature/issue1-ui` を `main` から作った。
 - 2026-12-10 S11: `rviewer-core::model` (汎用の平らなツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` トレイト、状態機械 `App`) を作った (53 件)。入力 `Input` を受けて `Update` (行の差分 `Patch` / `Replace`、ステータス、待ち、要求、別スレッドの仕事、保存) を返す。時計は `advance(now_ms)` で知らせる。xviewer の test_gui.py の状態遷移の件 (#14 の 5 件、#16 の 8 件、F5 など) を移し、外観・WM_CLASS・メニューの見た目の件は S12〜S14 に回した。U4 で xviewer と変えた動き: 何も選んでいないときの ↑↓ は端を選ぶ、Home / End / PageUp / PageDown を足した、リソース行のダブルクリックは何もしない、「...」と「(読めません)」は選べない、→ は閉じていて子があるときだけ開く、パスワードの文言から「鍵のパスフレーズ」を外した、リソースの削除でも SSH の接続とパスワードを捨てる。テスト全件 (core 357 件)、`make lint`、`make check-windows` が通った。
+- 2026-12-10 S12: メイン ウィンドウ (メニュー、ボタン列、分割ペイン、2 つのツリー、場所、ステータス、右クリックのメニュー、クリップボード、終了時の大きさと分割の保存) を作った。core の model は変えていない。画面なしのテスト 17 件。画面なしで描いたスナップショット 5 枚 (起動直後、フォルダを開いた状態、ブランチ一覧、右クリックのメニュー、ダーク) をメインが見て、配置、アイコン、選択の色、ダークの配色を確かめた。実ウィンドウは X11 と Wayland で起動してエラーが無いことまで確かめた。xdotool が無く、実ウィンドウでのクリックは確かめられていない (S16 で確かめる)。ダイアログ系の要求は S13 まで仮の扱い。起動時の大きさと分割の復元、メニューからの外観の切り替えは S14 の分を先に入れた。処理が終わってもステータスが「読み込み中...」のまま残るのは xviewer と同じ。テスト全件、`make lint`、`make check-windows` が通った。
 
 ## 改訂履歴
 

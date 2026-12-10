@@ -74,14 +74,26 @@ xviewer の「守ること」を Rust に置き換えたもの。
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
 
+状態を Slint に映して、入力を `rviewer-core::model::App` に渡す層。ロジックは置かない。
+
 | ファイル | 内容 |
 |---|---|
-| `build.rs` | `ui/app.slint` のコンパイル |
-| `ui/app.slint` | メイン ウィンドウ (今は空) |
-| `src/main.rs` | 起動。`windows_subsystem = "windows"`、app_id の設定 |
-| `assets/icons/` | アイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した。ウィンドウへの設定は S14) |
+| `build.rs` | `ui/app.slint` のコンパイル。release 以外では Slint のデバッグ情報を出す (テストの `ElementHandle` に要る) |
+| `ui/app.slint` | `MainWindow`: メニュー バー、ボタン列、自作の `Splitter`、2 つのツリー、場所の表示、ステータス バー。キーは全体の `FocusScope` だけで受ける |
+| `ui/tree.slint` | ツリーの共通部品 (`ListView` + `FocusScope`、行の高さ 22px、開閉の印、アイコン、選択、右クリックの `ContextMenuArea`) |
+| `ui/theme.slint`, `src/theme.rs` | 配色 (`Pal`、17 キー) と待ちの状態。色は `appearance::palette()` から入れる |
+| `ui/icons.slint` | 16x16 のアイコン (xviewer の図形と色。配色の表に無いので、ここだけ色を直接書く) |
+| `src/main.rs` | 起動。Config を読み、`SystemBackend` で `App` を作る。`windows_subsystem = "windows"`、app_id |
+| `src/shell.rs` | `Input` を `App::handle` に渡し、`Update` を画面に映す。仕事は別スレッドで実行して `invoke_from_event_loop` で戻す。行の差し替え (`Replace`) はクリックの処理の外に後回しにする |
+| `src/menu.rs` | メニューの項目。ラベルにキーを併記し、チェックとラジオはラベルの `✓` / `●` で表す。アクセラレータは登録しない |
+| `src/keys.rs` | Slint のキーを `model::Key` に変える |
+| `src/clipboard.rs` | クリップボード (arboard) |
+| `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
+| `src/winos.rs` | Windows のメニューバーの分の窓の高さ (`fit_frame_to_menu`) |
+| `src/tests.rs` | 画面なしのテスト (`i-slint-backend-testing`)。スナップショットは `RVIEWER_SHOTS=<出力先> cargo test -p rviewer snapshots -- --ignored` |
+| `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した) |
 
-UI のモジュール (メイン ウィンドウ、ダイアログ、外観、`winos` など) は S12 以降で足す。
+ダイアログ (S13) と外観の追従・ウィンドウの仕上げ (S14) はこれから足す。
 
 ## `third_party/crossfont`
 
@@ -97,7 +109,8 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `Cargo.toml` の `[patch.crates-io]` | `Cargo.toml` | `[profile.dev] debug = 0` を足した |
 | `Makefile` | `Makefile` | 名前の置き換え。`build` / `check-windows` とアイコンの導入を足した |
 | `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。`runtime_dir` を削った。`Env::get` を公開した |
-| `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 窓を出すだけに削った |
+| `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 起動を rviewer の流れに書き直した。`build.rs` はデバッグ情報を足した |
+| `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu` と `hwnd` だけに削った |
 
 | `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス) |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |

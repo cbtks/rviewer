@@ -1,5 +1,285 @@
+import { Palette } from "std-widgets.slint";
+import { Pal, UiState } from "theme.slint";
+import { Tree, RowData } from "tree.slint";
+
+export { Pal, UiState, RowData }
+
+// メニューの 1 行。id は Rust が決め、選ばれたときに `menu-activated` で届く。
+export struct MenuRow {
+    title: string,
+    id: string,
+}
+
+// 左右の分割ペインのつまみ。ドラッグは増分で足す (S2 で確かめた方法)。
+component Splitter inherits Rectangle {
+    in-out property <length> pos: 250px;
+    in property <length> min-pos: 120px;
+    in property <length> max-pos: 800px;
+    width: 5px;
+    background: ta.has-hover || ta.pressed ? Pal.scroll-active : Pal.border;
+    ta := TouchArea {
+        mouse-cursor: col-resize;
+        moved => {
+            if (self.pressed) {
+                root.pos = clamp(root.pos + (self.mouse-x - self.pressed-x), root.min-pos, root.max-pos);
+            }
+        }
+    }
+}
+
+// 配色 (`Pal`) を使う小さなボタン (std-widgets のボタンは `Pal` の色を使えず、待ちカーソルも変えられない)。
+component Tb inherits Rectangle {
+    in property <string> text;
+    in property <length> min-w: 30px;
+    callback clicked;
+    height: 24px;
+    min-width: max(root.min-w, label.preferred-width + 16px);
+    border-width: 1px;
+    border-color: Pal.border;
+    border-radius: 2px;
+    background: ta.pressed || ta.has-hover ? Pal.close-hot-bg : Pal.tab-bg;
+    label := Text {
+        text: root.text;
+        color: ta.pressed || ta.has-hover ? Pal.close-hot-fg : Pal.bar-fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: UiState.busy ? MouseCursor.wait : MouseCursor.default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "rviewer";
     preferred-width: 1000px;
-    preferred-height: 700px;
+    preferred-height: 650px;
+    min-width: 480px;
+    min-height: 240px;
+    background: Pal.bar-bg;
+
+    // ---- 外観 ----
+    // Slint の部品 (メニューバー、スクロールバー) の色は Palette.color-scheme で決まるので、Rust が入れる dark に合わせる。
+    in property <bool> dark: false;
+    function apply-scheme() {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed dark => {
+        root.apply-scheme();
+    }
+    init => {
+        root.apply-scheme();
+    }
+
+    // ---- 左のリソース一覧 ----
+    in property <[RowData]> res-rows <=> res-tree.rows;
+    in property <[string]> res-ctx-items <=> res-tree.ctx-items;
+    out property <int> res-page-rows <=> res-tree.page-rows;
+    out property <bool> res-focused <=> res-tree.focused;
+    callback res-clicked <=> res-tree.row-clicked;
+    callback res-double-clicked <=> res-tree.row-double-clicked;
+    callback res-blank-double-clicked <=> res-tree.blank-double-clicked;
+    callback res-right-clicked <=> res-tree.row-right-clicked;
+    callback res-ctx-activated <=> res-tree.ctx-activated;
+    public function reveal-res(index: int) {
+        res-tree.reveal(index);
+    }
+    public function focus-res() {
+        res-tree.focus-tree();
+    }
+    public function show-res-context(x: length, y: length) {
+        res-tree.show-context(x, y);
+    }
+
+    // ---- 右のファイル ツリー ----
+    in property <string> location;
+    in property <[RowData]> file-rows <=> file-tree.rows;
+    in property <[string]> file-ctx-items <=> file-tree.ctx-items;
+    out property <int> file-page-rows <=> file-tree.page-rows;
+    out property <length> file-scroll-y <=> file-tree.scroll-y;
+    out property <bool> file-focused <=> file-tree.focused;
+    callback file-clicked <=> file-tree.row-clicked;
+    callback file-double-clicked <=> file-tree.row-double-clicked;
+    callback file-blank-double-clicked <=> file-tree.blank-double-clicked;
+    callback file-right-clicked <=> file-tree.row-right-clicked;
+    callback file-ctx-activated <=> file-tree.ctx-activated;
+    public function reveal-file(index: int) {
+        file-tree.reveal(index);
+    }
+    public function focus-file() {
+        file-tree.focus-tree();
+    }
+    public function show-file-context(x: length, y: length) {
+        file-tree.show-context(x, y);
+    }
+
+    // ---- 分割 ----
+    in-out property <length> split-pos: 250px;
+
+    // ---- ステータス バー ----
+    in property <string> status-text: "準備完了";
+    in property <bool> status-error: false;
+    in property <bool> busy <=> UiState.busy;
+
+    // ---- ボタン列 ----
+    // 追加 / 編集 / 削除 / 上へ / 下へ (メニューと同じコマンドを Rust が実行する)
+    callback button(string);
+
+    // ---- キー ----
+    // Rust がモデルで解釈して、処理したら true を返す。
+    callback key-event(string, bool, bool, bool) -> bool;
+
+    // ---- メニュー ----
+    // 項目の並びは Rust が作る (チェックとラジオはラベルの `✓` / `●` で表す)。キーはラベルに併記するだけで、
+    // アクセラレータは登録しない (キーは key-event だけが受ける)。
+    in property <[MenuRow]> menu-file-resource;
+    in property <[MenuRow]> menu-file-quit;
+    in property <[MenuRow]> menu-view;
+    in property <[MenuRow]> menu-html;
+    in property <[MenuRow]> menu-appearance;
+    in property <[MenuRow]> menu-settings;
+    in property <[MenuRow]> menu-help;
+    callback menu-activated(string);
+
+    MenuBar {
+        Menu {
+            title: "ファイル";
+            for r in root.menu-file-resource: MenuItem {
+                title: r.title;
+                activated => {
+                    root.menu-activated(r.id);
+                }
+            }
+            MenuSeparator { }
+            for r in root.menu-file-quit: MenuItem {
+                title: r.title;
+                activated => {
+                    root.menu-activated(r.id);
+                }
+            }
+        }
+
+        Menu {
+            title: "表示";
+            for r in root.menu-view: MenuItem {
+                title: r.title;
+                activated => {
+                    root.menu-activated(r.id);
+                }
+            }
+            Menu {
+                title: "Markdown の HTML タグ";
+                for r in root.menu-html: MenuItem {
+                    title: r.title;
+                    activated => {
+                        root.menu-activated(r.id);
+                    }
+                }
+            }
+            MenuSeparator { }
+            Menu {
+                title: "外観";
+                for r in root.menu-appearance: MenuItem {
+                    title: r.title;
+                    activated => {
+                        root.menu-activated(r.id);
+                    }
+                }
+            }
+        }
+
+        Menu {
+            title: "設定";
+            for r in root.menu-settings: MenuItem {
+                title: r.title;
+                activated => {
+                    root.menu-activated(r.id);
+                }
+            }
+        }
+
+        Menu {
+            title: "ヘルプ";
+            for r in root.menu-help: MenuItem {
+                title: r.title;
+                activated => {
+                    root.menu-activated(r.id);
+                }
+            }
+        }
+    }
+
+    // ツリーなどのどこにフォーカスがあっても、ここでキーを受ける (ツリーは何も処理しない)。
+    FocusScope {
+        key-pressed(e) => {
+            if (root.key-event(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            HorizontalLayout {
+                // 左: ボタン列とリソース一覧
+                VerticalLayout {
+                    width: root.split-pos;
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 2px;
+                        alignment: start;
+                        Tb { text: "追加"; min-w: 48px; clicked => { root.button("add"); } }
+                        Tb { text: "編集"; min-w: 48px; clicked => { root.button("edit"); } }
+                        Tb { text: "削除"; min-w: 48px; clicked => { root.button("remove"); } }
+                        Tb { text: "↑"; clicked => { root.button("up"); } }
+                        Tb { text: "↓"; clicked => { root.button("down"); } }
+                    }
+                    res-tree := Tree {
+                        show-secondary: true;
+                    }
+                }
+
+                Splitter {
+                    pos <=> root.split-pos;
+                    max-pos: root.width - 200px;
+                }
+
+                // 右: 場所の表示とファイル ツリー
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        height: 30px;
+                        Text {
+                            text: root.location;
+                            color: Pal.bar-fg;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                    }
+                    file-tree := Tree { }
+                }
+            }
+
+            // ステータス バー
+            Rectangle {
+                height: 24px;
+                background: Pal.bar-bg;
+                Rectangle {
+                    height: 1px;
+                    y: 0px;
+                    background: Pal.border;
+                }
+                Text {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    text: root.status-text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    color: root.status-error ? Pal.error-fg : Pal.bar-fg;
+                }
+            }
+        }
+    }
 }

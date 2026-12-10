@@ -1,0 +1,48 @@
+// 16x16 の自前描画のアイコン (xviewer の `_make_icon` と同じ図形と色)。
+// アイコンの色は xviewer の固定色で、配色 (`Pal`) には無い。明暗で変えない。
+// kind: 0 なし、1 folder、2 file、3 markdown、4 branch、5 repo、6 remote、7 special
+export component TreeIcon inherits Rectangle {
+    in property <int> kind;
+    width: 16px;
+    height: 16px;
+    background: transparent;
+
+    if root.kind == 1 : Rectangle {
+        Rectangle { x: 1px; y: 3px; width: 6px; height: 2px; background: #c99a2e; }
+        Rectangle { x: 1px; y: 5px; width: 14px; height: 9px; background: #e8b84a; }
+        Rectangle { x: 2px; y: 6px; width: 12px; height: 7px; background: #f3cd70; }
+    }
+    if root.kind == 2 : Rectangle {
+        Rectangle { x: 3px; y: 1px; width: 10px; height: 14px; background: #8a8f98; }
+        Rectangle { x: 4px; y: 2px; width: 8px; height: 12px; background: #ffffff; }
+        Rectangle { x: 5px; y: 5px; width: 6px; height: 1px; background: #9aa3ad; }
+        Rectangle { x: 5px; y: 8px; width: 6px; height: 1px; background: #9aa3ad; }
+        Rectangle { x: 5px; y: 11px; width: 6px; height: 1px; background: #9aa3ad; }
+    }
+    if root.kind == 3 : Rectangle {
+        Rectangle { x: 3px; y: 1px; width: 10px; height: 14px; background: #4a77c4; }
+        Rectangle { x: 4px; y: 2px; width: 8px; height: 12px; background: #ffffff; }
+        Rectangle { x: 5px; y: 5px; width: 6px; height: 1px; background: #4a77c4; }
+        Rectangle { x: 5px; y: 8px; width: 6px; height: 1px; background: #4a77c4; }
+        Rectangle { x: 5px; y: 11px; width: 6px; height: 1px; background: #4a77c4; }
+    }
+    if root.kind == 4 : Rectangle {
+        Rectangle { x: 4px; y: 2px; width: 2px; height: 12px; background: #5b9a5b; }
+        Rectangle { x: 10px; y: 2px; width: 2px; height: 6px; background: #5b9a5b; }
+        Rectangle { x: 6px; y: 8px; width: 6px; height: 2px; background: #5b9a5b; }
+    }
+    if root.kind == 5 : Rectangle {
+        Rectangle { x: 2px; y: 2px; width: 12px; height: 12px; background: #d0582c; }
+        Rectangle { x: 5px; y: 5px; width: 6px; height: 6px; background: #ffffff; }
+        Rectangle { x: 7px; y: 7px; width: 2px; height: 2px; background: #d0582c; }
+    }
+    if root.kind == 6 : Rectangle {
+        Rectangle { x: 1px; y: 2px; width: 14px; height: 9px; background: #4a85c5; }
+        Rectangle { x: 2px; y: 3px; width: 12px; height: 7px; background: #cfe2f7; }
+        Rectangle { x: 6px; y: 11px; width: 4px; height: 2px; background: #4a85c5; }
+        Rectangle { x: 3px; y: 13px; width: 10px; height: 1px; background: #4a85c5; }
+    }
+    if root.kind == 7 : Rectangle {
+        Rectangle { x: 3px; y: 3px; width: 10px; height: 10px; background: #999999; }
+    }
+}

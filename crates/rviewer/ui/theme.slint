@@ -1,0 +1,27 @@
+// 配色と、画面全体の状態。配色は Rust 側が rviewer-core の `appearance::palette()` から入れる
+// (ここの初期値はライトの配色と同じで、Rust が起動時に上書きする)。色を直接書かず、必ず `Pal` を使う。
+export global Pal {
+    in property <color> bg: #ffffff;
+    in property <color> fg: #1e1e1e;
+    in property <color> sel-bg: #b5d5ff;
+    in property <color> cursor: #000000;
+    in property <color> bar-bg: #f0f0f0;
+    in property <color> bar-fg: #1e1e1e;
+    in property <color> tab-bg: #e4e4e4;
+    in property <color> trough: #f0f0f0;
+    in property <color> scroll: #c2c2c2;
+    in property <color> scroll-active: #a0a0a0;
+    in property <color> border: #c8c8c8;
+    in property <color> entry-bg: #ffffff;
+    in property <color> close-fg: #8a8a8a;
+    in property <color> close-hot-fg: #1e1e1e;
+    in property <color> close-hot-bg: #d0d0d0;
+    in property <color> hint-fg: #6e6e6e;
+    in property <color> error-fg: #b00020;
+}
+
+// 処理中か。処理中は、どの操作部品の上でも待ちカーソルにする
+// (TouchArea ごとにカーソルが決まるので、各部品が読む)。
+export global UiState {
+    in property <bool> busy: false;
+}
