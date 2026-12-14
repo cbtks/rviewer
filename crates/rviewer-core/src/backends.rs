@@ -120,6 +120,22 @@ pub fn files_dir(cache: &Path, keys: &[&str]) -> PathBuf {
     cache.join("files").join(&hex[..16])
 }
 
+/// Windows で、取り寄せ先のパスをこの長さ (UTF-16) までにする。上限の 259 文字から、
+/// 同じフォルダに作る一時ファイルの名前 (`temp_for`) の分を引いた値。
+const WINDOWS_MAX_CACHE_PATH: usize = 238;
+
+/// Windows の長すぎる `dest` を、フォルダの部分をハッシュにした短いパスに変える。ファイル名は変えない。
+/// 259 文字を超えるパスは、一時ファイルからの置き換えも、外部のアプリで開くこともできないため。
+fn shorten_for_windows(base: &Path, rel: &str, dest: PathBuf) -> PathBuf {
+    if dest.to_string_lossy().encode_utf16().count() <= WINDOWS_MAX_CACHE_PATH {
+        return dest;
+    }
+    let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    let digest = Sha1::digest(dir.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    base.join(".rviewer-long").join(&hex[..16]).join(name)
+}
+
 fn rel_parts(rel: &str) -> impl Iterator<Item = &str> {
     rel.split('/').filter(|p| !p.is_empty())
 }
@@ -164,6 +180,7 @@ fn windows_unsafe_part(p: &str) -> bool {
 /// `rel` はリモートのパスなので、Linux では正当な `\` や `:` を含みうる。`os` が Windows のときは、
 /// そのままでは `base` の外を指しうる (`..\..\x`、`C:\...`) 要素と、予約名などを拒否する。
 /// 最後に、作ったパスが `base` の下の通常の要素だけでできていることを確かめる。
+/// Windows で長すぎるときは、フォルダの部分を短くする (`shorten_for_windows`)。
 pub fn cache_path(base: &Path, os: Os, rel: &str) -> Result<PathBuf, BackendError> {
     let rel = check_rel(rel)?;
     let bad = || BackendError(format!("不正なパスです: {rel}"));
@@ -177,6 +194,9 @@ pub fn cache_path(base: &Path, os: Os, rel: &str) -> Result<PathBuf, BackendErro
     });
     if !inside {
         return Err(bad());
+    }
+    if os == Os::Windows {
+        return Ok(shorten_for_windows(base, &rel, dest));
     }
     Ok(dest)
 }
@@ -967,6 +987,31 @@ mod tests {
             assert!(e.0.starts_with("不正なパスです"), "{e}");
         }
         assert!(!tmp.path().join("files").exists());
+    }
+
+    // Windows の長すぎるパスは、フォルダの部分だけを短くする
+    #[test]
+    fn test_cache_path_windows_long() {
+        let base = Path::new("/cache/files/0123456789abcdef");
+        let dir = "long-folder-name/".repeat(20);
+        let rel = format!("{dir}Main.java");
+        let p = cache_path(base, Os::Windows, &rel).unwrap();
+        assert!(p.starts_with(base.join(".rviewer-long")), "{}", p.display());
+        assert_eq!(p.file_name().unwrap(), "Main.java");
+        assert!(p.to_string_lossy().len() <= WINDOWS_MAX_CACHE_PATH);
+        // 同じパスはいつも同じ場所、別のフォルダは別の場所
+        assert_eq!(p, cache_path(base, Os::Windows, &rel).unwrap());
+        let other = cache_path(base, Os::Windows, &format!("x/{rel}")).unwrap();
+        assert_ne!(p, other);
+        // 境界: ちょうど上限なら変えない
+        let room = WINDOWS_MAX_CACHE_PATH - base.to_string_lossy().len() - 1;
+        for (len, kept) in [(room, true), (room + 1, false)] {
+            let rel = format!("d/{}", "a".repeat(len - 2));
+            let p = cache_path(base, Os::Windows, &rel).unwrap();
+            assert_eq!(p == base.join("d").join(&rel[2..]), kept, "{len}");
+        }
+        // Linux では変えない
+        assert_eq!(cache_path(base, Os::Linux, &rel).unwrap(), base.join(&rel));
     }
 
     #[test]

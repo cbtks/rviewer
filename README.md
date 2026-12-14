@@ -7,6 +7,8 @@ Ubuntu (Wayland / X11) と Windows 11 で動きます。
 
 ## 必要なもの
 
+Windows で Microsoft Store 版を使うときは、Rust などのビルドの道具は要りません (git のリポジトリを見るなら git コマンドは要ります)。
+
 | もの | 用途 | 必須か |
 |---|---|---|
 | Rust (stable。Slint 1.19 が 1.95 以降を求める) | ビルド | 必須 |
@@ -15,7 +17,7 @@ Ubuntu (Wayland / X11) と Windows 11 で動きます。
 | ssh コマンド (OpenSSH) | SSH の `ssh` コマンド版 | 任意。SSH の既定はライブラリ版 (russh) で、`ssh` コマンドは要らない。`~/.ssh/config` に ProxyCommand があるホストと、`RVIEWER_SSH=openssh` のときだけ使う |
 | memo | テキスト ファイルを開くエディタ | 任意。無ければ Windows はメモ帳、Ubuntu は関連付けられたアプリ |
 | xdg-desktop-portal | 「参照...」のフォルダ選択 (Ubuntu) | 任意。GNOME なら入っている。無くても、フォルダは入力欄に直接書ける |
-| mingw-w64 (`gcc-mingw-w64-x86-64`) | Linux から Windows 向けにクロス ビルドするとき | 任意 |
+| mingw-w64 (`gcc-mingw-w64-x86-64`) | Linux から Windows 向けにクロス ビルドするときと、`make check-windows` | 任意。リソース (アイコンとバージョン情報) の埋め込みに使う `windres` は、一緒に入る binutils にある |
 
 Markdown の変換 (comrak) と SSH (russh) は、ビルドに組み込まれます。別に入れるものはありません。
 
@@ -72,7 +74,19 @@ rviewer [-h | --help] [-V | --version]
 
 ### Windows
 
-Windows 11 (x64) で確かめています。インストーラは用意していないので、自分でビルドします。
+Windows 11 (x64) で確かめています。
+
+#### Microsoft Store から入れる (準備中)
+
+<!-- Store で公開したら、この段落を「[Microsoft Store](<Store の URL>) から入れられます。」に差し替え、見出しの「(準備中)」を消す -->
+Microsoft Store で公開する予定です (準備中。まだ入れられません)。それまでは、下の手順で自分でビルドしてください。
+
+- スタート メニューから起動します。更新は Microsoft Store が行います。
+- git のリポジトリを見るときは、[Git for Windows](https://gitforwindows.org/) を別に入れてください。
+- アンインストールは「設定」→「アプリ」→「インストールされているアプリ」から行います。**設定、キャッシュ、データも一緒に消えます。** 残したいときは、先に `config.json` を別の場所に写してください (場所は「設定とキャッシュの場所」)。
+- `rviewer` コマンドは `PATH` に入らないので、`-h` / `-V` は使えません。バージョンは「ヘルプ」→「rviewer について」で確かめます。
+
+#### 自分でビルドする
 
 1. [Git for Windows](https://gitforwindows.org/) を入れる (git のリポジトリを見るとき)。
 2. [rustup](https://rustup.rs/) で Rust の toolchain (stable、MSVC) を入れる。途中で案内される Visual Studio Build Tools (「C++ によるデスクトップ開発」) も入れる。
@@ -87,14 +101,20 @@ Windows 11 (x64) で確かめています。インストーラは用意してい
 4. できた `target\release\rviewer.exe` を、好きな場所に置いて起動する。
 
 コンソールの窓は出ません。`-h` / `-V` は、cmd や PowerShell から実行すると、その窓に出力します。
-アンインストールは `rviewer.exe` を消すだけです。`%APPDATA%\rviewer` と `%LOCALAPPDATA%\rviewer` は残るので、消したいときはこのフォルダも削除してください。
+Visual C++ のランタイムは exe に含めるので、ほかの PC に写しても別に入れる必要はありません (環境変数 `RUSTFLAGS` を設定してビルドすると含まれません)。
+自分でビルドした版をやめるときは、`rviewer.exe` を削除します。`%APPDATA%\rviewer` と `%LOCALAPPDATA%\rviewer` は残るので、消したいときはこのフォルダも削除してください。
+
+#### SSH (Store 版と自分でビルドした版で共通)
+
 SSH は、ライブラリ版 (既定) なら OpenSSH の `ssh` コマンドは要りません。ssh-agent は、Windows の OpenSSH の名前付きパイプ (OpenSSH Authentication Agent サービス) を使います。ProxyCommand があるホストを使うときだけ、OpenSSH クライアントが要ります。
+
+#### Linux からのクロス ビルド
 
 Linux から Windows 向けの exe を作ることもできます (動作は実機でしか確かめられません)。
 
 ```
 rustup target add x86_64-pc-windows-gnu
-sudo apt install gcc-mingw-w64-x86-64
+sudo apt install gcc-mingw-w64-x86-64    # exe のリソースに使う windres (binutils) も入る
 cargo build --release --target x86_64-pc-windows-gnu
 # 出力: target/x86_64-pc-windows-gnu/release/rviewer.exe
 make check-windows        # ビルドせずに、check と clippy だけを行う
@@ -199,8 +219,11 @@ SSH や git のファイルは、手元のキャッシュに元の名前で取�
 キャッシュに作業ツリーなしの clone (`git clone --bare --filter=blob:none`) を作り、ファイルの中身は開いたものだけ取り寄せます。
 認証は git に任せます (ssh は鍵 / ssh-agent、https は credential helper。Windows は Git Credential Manager)。
 GUI から呼ぶため、端末での入力は無効にしています (`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、ssh は `BatchMode=yes`)。パスワードを尋ねられる設定のリポジトリは、先に credential helper などで認証を済ませておいてください。
+URL にパスワードやトークンを書かないでください。URL は `config.json` と、キャッシュの clone にそのまま保存されます。
 
 ## 設定とキャッシュの場所
+
+Windows の列は、自分でビルドした版の場所です。
 
 | | Ubuntu | Windows |
 |---|---|---|
@@ -209,8 +232,29 @@ GUI から呼ぶため、端末での入力は無効にしています (`GIT_TER
 | データ (`mermaid.min.js`、`error.log`) | `${XDG_DATA_HOME:-~/.local/share}/rviewer/` | `%LOCALAPPDATA%\rviewer\` |
 
 キャッシュの中は、`git/` (bare の clone)、`files/` (取り寄せたファイル)、`html/` (Markdown から作った HTML) です。キャッシュは消しても構いません。
+Windows では、取り寄せ先のパスが長すぎるとき、フォルダの部分を `.rviewer-long\<ハッシュ>` に縮めます (ファイル名は変わりません)。
 
-環境変数:
+### Microsoft Store 版 (パッケージ版) の場所
+
+Store 版 (MSIX のパッケージとして動く版) は、`%LOCALAPPDATA%\Packages\cbtks.rviewer_z197jy3cq298p\LocalCache\` の下を使います。
+
+| | `LocalCache` の下の場所 |
+|---|---|
+| 設定 (`config.json`、`known_hosts`) | `Roaming\rviewer\` |
+| キャッシュ | `Local\rviewer\cache\` |
+| データ (`mermaid.min.js`、`error.log`) | `Local\rviewer\` |
+
+アンインストールすると、すべて消えます。環境変数 `RVIEWER_DIR` があれば、どちらの版もそちらを優先します (その場所のものは、アンインストールしても残ります)。
+
+自分でビルドした版の設定は引き継ぎません。使いたいときは、Store 版を 1 回起動して終了し、PowerShell で `config.json` を写します (Store 版の設定は上書きされます)。
+
+```
+$dst = "$env:LOCALAPPDATA\Packages\cbtks.rviewer_z197jy3cq298p\LocalCache\Roaming\rviewer"
+New-Item -ItemType Directory -Force $dst
+Copy-Item "$env:APPDATA\rviewer\config.json" $dst
+```
+
+### 環境変数
 
 | 名前 | 内容 |
 |---|---|
@@ -238,8 +282,8 @@ GUI から呼ぶため、端末での入力は無効にしています (`GIT_TER
 
 ### エラー ログ
 
-エラーとパニックは、標準エラー出力 (あれば) と、データの場所の `error.log` (Ubuntu は `~/.local/share/rviewer/error.log`、Windows は `%LOCALAPPDATA%\rviewer\error.log`) に追記します。Windows の GUI には標準エラー出力が無いので、不具合の調査はこのファイルを見ます。200 KB を超えると、後ろの 100 KB だけ残して縮めます。
-`RVIEWER_DEBUG=1` で起動すると、起動の段階、操作、仕事、外観の判定なども書きます。`rviewer -h` で、実際のパスを確かめられます。
+エラーとパニックは、標準エラー出力 (あれば) と、データの場所の `error.log` (Ubuntu は `~/.local/share/rviewer/error.log`、Windows は `%LOCALAPPDATA%\rviewer\error.log`、Store 版は「Microsoft Store 版の場所」の表) に追記します。Windows の GUI には標準エラー出力が無いので、不具合の調査はこのファイルを見ます。200 KB を超えると、後ろの 100 KB だけ残して縮めます。
+`RVIEWER_DEBUG=1` で起動すると、起動の段階、操作、仕事、外観の判定なども書きます。`rviewer -h` で、実際のパスを確かめられます (Store 版では使えません)。
 
 ## Markdown の HTML の扱い
 
@@ -253,11 +297,12 @@ Markdown を開くと、HTML にして `cache` の下の `html/` に書き、ブ
 
 Mermaid の図 (言語名 `mermaid` のコード ブロック。大文字小文字は問いません) の `mermaid.js` は、次の順で選びます。
 
-- データの場所の `mermaid.min.js` (Ubuntu は `${XDG_DATA_HOME:-~/.local/share}/rviewer/`、Windows は `%LOCALAPPDATA%\rviewer\`) があれば、それを使います。
+- データの場所の `mermaid.min.js` (Ubuntu は `${XDG_DATA_HOME:-~/.local/share}/rviewer/`、Windows は `%LOCALAPPDATA%\rviewer\`、Store 版は「Microsoft Store 版の場所」の表) があれば、それを使います。
 - 無ければ CDN (jsDelivr、版は 11.4.1 に固定し SRI で検証) から読みます。CDN から読むのは Mermaid を含む文書を開くときだけで、そのときは外部と通信します。
 - オフラインで使うときは、先に置いておきます。
   - Ubuntu: `mkdir -p ~/.local/share/rviewer && curl -L -o ~/.local/share/rviewer/mermaid.min.js https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js`
   - Windows (PowerShell): `New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\rviewer"; curl.exe -L -o "$env:LOCALAPPDATA\rviewer\mermaid.min.js" https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js`
+  - Store 版: 上の Windows のコマンドの `$env:LOCALAPPDATA\rviewer` を、2 か所とも `$env:LOCALAPPDATA\Packages\cbtks.rviewer_z197jy3cq298p\LocalCache\Local\rviewer` に変えます。
 - `make uninstall` は入れたファイルだけを消すので、`mermaid.min.js` は残ります。
 - mermaid.js を読めないとき (オフラインなど) は、図にならず原文が表示されます。
 - 図の配色は、開いたときのブラウザの明暗に合わせます (開き直すと反映されます)。
@@ -286,7 +331,7 @@ Mermaid の図 (言語名 `mermaid` のコード ブロック。大文字小文�
 make build          # cargo build --workspace
 make test           # cargo test --workspace。画面は開かない
 make lint           # cargo fmt --check と cargo clippy -D warnings
-make check-windows  # Linux 上で Windows 向けの check と clippy
+make check-windows  # Linux 上で Windows 向けの check と clippy (mingw-w64 が要る)
 ```
 
 テストは `RVIEWER_DIR` を一時ディレクトリにして、実際の設定、`~/.ssh`、ネットワークに触れません。開発の手順と設計は [CLAUDE.md](CLAUDE.md) を見てください。構成は 2 つの crate です。
@@ -294,13 +339,46 @@ make check-windows  # Linux 上で Windows 向けの check と clippy
 ```
 crates/rviewer-core/  GUI に依存しないロジック (設定、外観、View、git、SSH、Markdown、ファイルを開く、状態機械 model)
 crates/rviewer/       Slint の画面と実行ファイル
+packaging/msix/       Microsoft Store 向けのパッケージ (MSIX) のマニフェスト、画像、作成のスクリプト
 ```
+
+### MSIX の作成 (Windows)
+
+Microsoft Store 向けのパッケージを、[winapp CLI](https://github.com/microsoft/winappCli) で作ります (0.8.0 で確かめています)。「自分でビルドする」の道具のほかに、winapp CLI と、依存ライブラリのライセンスの一覧を作る [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`。0.9.3 で確かめています) を入れます。
+
+```
+winget install --id Microsoft.WinAppCli -e
+powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1
+```
+
+`target\dist\rviewer_<版>.0_x64.msix` (版が 1.0.0 なら `rviewer_1.0.0.0_x64.msix`) ができます。署名はしていない (Store が署名する) ので、このファイルを直接入れることはできません。winapp は初回に、NuGet から `Microsoft.Windows.SDK.BuildTools` を取得します。
+
+手元で試すときは `-Run` を付けます。`.msix` は作らず、パッケージとして登録して起動します。Windows の開発者モードが要ります。
+
+```
+powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1 -Run
+winapp unregister --manifest target\msix\Package.appxmanifest --output-appx-directory target\msix\AppX    # 登録を外す
+```
+
+登録を外すと、パッケージ版の設定とキャッシュも消えます。
+
+### アイコンの作り直し
+
+`crates/rviewer/assets/icons/rviewer.ico` は、同じ場所の PNG から作ったもので、Windows の exe に埋め込みます。PNG を変えたら、PowerShell で次のように作り直します。MSIX の画像の作り直しは、`packaging/msix/Package.appxmanifest` の先頭のコメントを見てください。
+
+```
+$env:RVIEWER_UPDATE_ICO=1; cargo test -p rviewer ico_; Remove-Item Env:RVIEWER_UPDATE_ICO
+```
+
+## プライバシー
+
+rviewer が扱う情報、通信先、手元に残るものは [PRIVACY.md](PRIVACY.md) を見てください。
 
 ## ライセンス
 
 rviewer は MIT License です。詳細は [LICENSE](LICENSE) を参照。
 
-- UI には [Slint](https://slint.dev/) を、[Slint Royalty-free License](https://slint.dev/terms-and-conditions) (Royalty-free 2.0) の条件で使っています。ヘルプメニューの「rviewer について」(About) に、条件で求められる `AboutSlint` を表示しています。
+- UI には [Slint](https://slint.dev/) を、[Slint Royalty-free License](https://slint.dev/legal/royalty-free/) (Royalty-free 2.0) の条件で使っています。ヘルプメニューの「rviewer について」(About) に、条件で求められる `AboutSlint` を表示しています。
 - SSH、`~/.ssh/config` の解析、Markdown の HTML 化、外観や起動まわりの一部は、同じ作者の [rmemo](https://github.com/cbtks/rmemo) (MIT) のコードを写して、rviewer 用に直したものです。コピー元は [CLAUDE.md](CLAUDE.md) に書いてあります。
 - `third_party/crossfont` は、crossfont 0.9.0 (Apache-2.0) を取り込んだものです。Wayland で窓の見出しの日本語が化けるのを防ぐために使う `sctk-adwaita` が crossfont 0.8 を求めますが、これは Slint の fontique と `fontconfig-sys` の版が合わず同時に使えません。そこで `[patch.crates-io]` で 0.9.0 に差し替えています。winit が crossfont 0.9 に対応したら外します。
-- ほかの依存ライブラリのライセンスは、それぞれの配布元を参照してください。
+- ほかの依存ライブラリの著作権表示とライセンスは、MSIX に `THIRD-PARTY-NOTICES.txt` と `COPYRIGHT-library.html` (Rust の標準ライブラリ) として入れています。自分でビルドした exe には付きません。

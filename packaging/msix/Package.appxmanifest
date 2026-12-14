@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  rviewer の MSIX のマニフェスト (Microsoft Store 向け、x64)。
+
+  Identity の Name と Publisher、Properties の PublisherDisplayName は、Partner Center の
+  「製品 ID」の値と一致させる。変えると Store に出せない。
+  Version は Cargo.toml の版に 0 を足した 4 つの数字。Store に出すものは最後の数字を 0 にする。
+
+  画像は、すべて crates/rviewer/assets/icons/rviewer.svg から winapp CLI 0.8.0 で作った。
+  (単位はピクセル。scale の 5 つは 100 / 125 / 150 / 200 / 400 %)
+    Assets\AppList.png    44x44、55、66、88、176       アプリの一覧
+    Assets\AppList.targetsize-N.png                    タスク バーなど
+                          N は 16、20、24、30、32、36、40、48、60、64、72、80、96、256。
+                          それぞれに altform-unplated (暗いテーマ) と
+                          altform-lightunplated (明るいテーマ) がある
+    Assets\MedTile.png    150x150、188、225、300、600   中のタイル
+    Assets\WideTile.png   310x150、388x188、465x225、620x300、1240x600   横長のタイル
+    Assets\StoreLogo.png  50x50、63、75、100、200       インストールの画面など
+    Assets\app.ico        16〜256                      winapp が一緒に作る。ここからは参照しない
+  altform-colorful_theme-light は明るいテーマ用で、絵は同じ。
+
+  作り直すときは winapp manifest update-assets に、元の画像、manifest オプション (このファイル)、
+  light-image オプション (元の画像と同じ SVG) を渡す。light-image を省くと、
+  altform-lightunplated が作り直されない (winapp のひな形では、四角に×の仮の画像が 1 つ入る)。
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 rescap">
+
+  <Identity
+    Name="cbtks.rviewer"
+    Publisher="CN=CE95FEA2-A640-47C9-94B3-E9834CF9B6B8"
+    Version="1.0.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>rviewer</DisplayName>
+    <PublisherDisplayName>cbtks</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:PackageIntegrity>
+      <uap10:Content Enforcement="on" />
+    </uap10:PackageIntegrity>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <!-- 画面は日本語だけなので、日本語だけを書く。英語の掲載文は Partner Center で足す -->
+  <Resources>
+    <Resource Language="ja-JP" />
+  </Resources>
+
+  <Applications>
+    <Application Id="cbtks.rviewer"
+      Executable="rviewer.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="rviewer"
+        Description="ローカル / SSH / git リポジトリのファイルビューア"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\MedTile.png"
+        Square44x44Logo="Assets\AppList.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\WideTile.png" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- SSH と git の通信 -->
+    <Capability Name="internetClient" />
+    <!-- 通常のデスクトップ アプリとして動かす (ファイルの閲覧、外部のアプリの起動) -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

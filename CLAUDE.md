@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を Rust と Slint で作り直したもの。ローカルのフォルダ、SSH 先、git リポジトリのファイルを閲覧する。Ubuntu (Wayland / X11) と Windows 11 で動く。利用者向けの説明は `README.md`。設計の経緯と進捗は `docs/issue/1/PLANS.md`。
+rviewer は、Python 製のファイルビューア xviewer (cbtks/xviewer) を Rust と Slint で作り直したもの。ローカルのフォルダ、SSH 先、git リポジトリのファイルを閲覧する。Ubuntu (Wayland / X11) と Windows 11 で動く。利用者向けの説明は `README.md`。設計の経緯と進捗は `docs/issue/1/PLANS.md`。Windows の配布物 (Microsoft Store 向けの MSIX) の経緯は `docs/issue/6/PLANS.md`。
 
 issue #1 (xviewer の Rust での再実装) の機能は一通りできている。UI に依存しない `rviewer-core` (状態機械の `model` を含む) と、Slint の画面の `rviewer` があり、Ubuntu と Windows 11 の実機で手動の確認を済ませた (一覧は `docs/issue/1/CHECKLIST.md`)。「予定」と書いたものはもう無い。
 
@@ -11,8 +11,12 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - テストの全件: `make test` (`cargo test --workspace`)。画面は開かない。
 - テストの部分実行: `cargo test -p rviewer-core <テスト名の一部>` (例: `cargo test -p rviewer-core osdep::`)。
 - 静的確認: `make lint` (`cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings`)。コミットの前に通す。
-- Windows 向けの確認 (Linux 上): `make check-windows`。`rustup target add x86_64-pc-windows-gnu` が要る。SSH のライブラリ (ring) を入れた後は、mingw のコンパイラ (Ubuntu は `gcc-mingw-w64-x86-64`) も要る。実行は実機でしか確かめられない。
+- Windows 向けの確認 (Linux 上): `make check-windows`。`rustup target add x86_64-pc-windows-gnu` が要る。SSH のライブラリ (ring) を入れた後は、mingw のコンパイラ (Ubuntu は `gcc-mingw-w64-x86-64`) も要る。`build.rs` が exe のリソースを作るので、`windres` (同じパッケージと一緒に入る binutils) も要る。実行は実機でしか確かめられない。
+- MSIX の作成 (Windows): `powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1`。`target\dist\rviewer_<版>.0_x64.msix` ができる。`-Run` を付けると、パッケージとして登録して起動する (開発者モードが要る)。外すコマンドは `package.ps1` の先頭のコメント。winapp CLI 0.8.0 と cargo-about 0.9.3 (`cargo install cargo-about --locked --features cli`) が要る。winapp は初回に NuGet から `Microsoft.Windows.SDK.BuildTools` を取得する。
+- アイコン (`rviewer.ico`) の作り直し: PNG を変えたら `RVIEWER_UPDATE_ICO=1` を付けて `cargo test -p rviewer ico_`。
+- Windows に `make` が無いときは、`Makefile` の中の cargo コマンドを直接実行する。
 - 導入と削除: `make install` / `make uninstall`。sudo は使わない。`PREFIX` の既定は `~/.local`。試すときは `PREFIX=$(mktemp -d)` を渡す。
+- Windows での `cargo test --workspace` は、以前から 19 件が失敗する (`file://C:\...` の URL、`\` 区切りのパスなどのため。配布物とは別件)。それ以外の失敗が無いことを確かめる。
 - sudo の要るコマンドは使わない。
 - 標準入力を待つコマンド (`cat` や対話シェル) を残さない。
 - debug ビルドは `[profile.dev] debug = 0` にしてある。外すと target が 7 GB を超える。
@@ -20,7 +24,8 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 ## 実際のデータに触れない
 
 - 設定の場所は `~/.config/rviewer` (Windows は `%APPDATA%\rviewer`)。テストでも手動の確認でも、実際のものに触れない。xviewer の `~/.config/xviewer` にも触れない。
-- テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、設定はその直下、キャッシュはその下の `cache`、データはその下の `data` になる (xviewer の `XVIEWER_DIR` と同じ)。実際の設定を読み書きするテストを書かない。
+- テストは `RVIEWER_DIR` (または `osdep::Env` の `with("RVIEWER_DIR", ...)`) を一時ディレクトリに向ける。`RVIEWER_DIR` があるとき、設定はその直下、キャッシュはその下の `cache`、データはその下の `data` になる (xviewer の `XVIEWER_DIR` と同じ)。パッケージ版でも `RVIEWER_DIR` が最優先。実際の設定を読み書きするテストを書かない。
+- `package.ps1 -Run` の登録を外すと、パッケージ版の設定とキャッシュも消える。Store から入れたものを使っている PC では、同じ場所を使うので気を付ける。
 - 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。X11 (`env -u WAYLAND_DISPLAY`) で起動すれば、`xprop` で WM_CLASS を見たり、窓に `WM_DELETE_WINDOW` を送って終了時の保存を確かめたりできる。
 - SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は `remote::testkit` (rmemo から写した、同じプロセスで動くループバックの SSH / SFTP サーバー。feature `testkit`) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
@@ -38,13 +43,18 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - 動きの OS 差は作らない。両方の OS で同じにする。
 - Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (`ui/dialogs.slint`)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
 - ウィンドウの app_id は `io.github.cbtks.Rviewer`。`slint::set_xdg_app_id` で付け、`data/io.github.cbtks.Rviewer.desktop` の `StartupWMClass` と揃える。変えるときは両方を揃える。
+- MSIX のマニフェスト (`packaging/msix/Package.appxmanifest`) の `Identity` の `Name` と `Publisher`、`PublisherDisplayName` は、Partner Center の製品 ID と一致させ、変えない。`Application` の `Id` も、公開の後は変えない。`Name` を変えざるを得ないときは、`osdep` の `OWN_FAMILY_PREFIX` も揃える (揃えないと、パッケージ版の場所を使わなくなる)。
+- Store に出す版は、出すたびに上げる。MSIX の版は `Cargo.toml` の版に `.0` を足したもので (`package.ps1` が付ける)、最後の数字 (Revision) は 0、最初の数字は 1 以上にする。`Cargo.toml` を上げたら、マニフェストの `Version` も合わせる。
+- MSVC の exe には Visual C++ のランタイムを含める (`.cargo/config.toml` の `crt-static`)。環境変数 `RUSTFLAGS` があると効かない。`package.ps1` は、ランタイムを要求する exe を包まずに止まる。
+- 依存ライブラリを足すか上げたら、`package.ps1` を通して、MSIX に入れるライセンスの一覧 (`target\msix\layout\THIRD-PARTY-NOTICES.txt`) を確かめる。`<copyright holders>` のままの項目は、`about.hbs` の先頭に著作権者を書く。
+- 保存するもの、通信先、外部に渡すものを変えたら、`PRIVACY.md` (日本語と英語) も直す。Store の掲載文は `packaging/msix/STORE.md`。
 
 ## 守ること
 
 xviewer の「守ること」を Rust に置き換えたもの。
 
 - **`rviewer-core` は Slint に依存しない。** 画面なしで単体テストするため。Slint を使うのは `rviewer` だけ。
-- **View のパスは「リソースのルートからの相対パス」で、`/` 区切り、ルートは `""`。** 受け取ったら `backends::check_rel` で正規化し、`..` は拒否する。リモートの名前は `\` や `:` を含みうるので、Windows ではキャッシュのパスを作る前に拒否する (キャッシュの外に書かせない)。
+- **View のパスは「リソースのルートからの相対パス」で、`/` 区切り、ルートは `""`。** 受け取ったら `backends::check_rel` で正規化し、`..` は拒否する。リモートの名前は `\` や `:` を含みうるので、Windows ではキャッシュのパスを作る前に拒否する (キャッシュの外に書かせない)。Windows で長すぎるパスは、`backends::cache_path` がフォルダの部分を `.rviewer-long\<ハッシュ>` に縮める。
 - **ssh / git / ファイル取得は UI スレッドで行わない。** 別スレッドに出し、結果は `slint::invoke_from_event_loop` で UI に戻す。UI のオブジェクトを別スレッドから触らない。表示を切り替えたら世代を進め、古い結果は捨てる。
 - **利用者の操作が要る失敗 (パスワード、未知のホスト鍵) は、専用のエラーで返す。** UI が尋ねてから同じ処理をやり直す。それ以外の失敗は日本語のメッセージを持つエラーにする。
 - **外部コマンドに端末で入力させない。** ssh は `BatchMode=yes`、git は `GIT_TERMINAL_PROMPT=0`。Windows ではコンソール窓を出さないよう `CREATE_NO_WINDOW` を付ける (`proc::run`)。
@@ -62,7 +72,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 
 | モジュール | 内容 | 状態 |
 |---|---|---|
-| `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env` | あり (rmemo から写した) |
+| `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env`。Windows でパッケージ (MSIX) として動くときは、`Env::from_process()` がファミリ名を取り、3 つの場所を `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\{Roaming,Local}\rviewer` の下にする (AppData への書き込みの振り替え先と同じ。外部のアプリに実在のパスを渡すため)。自分のパッケージ (`cbtks.rviewer_`) のときだけ使う | あり (rmemo から写した) |
 | `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
 | `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ) | あり |
 | `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
@@ -79,7 +89,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 
 | ファイル | 内容 |
 |---|---|
-| `build.rs` | `ui/app.slint` のコンパイル。release 以外では Slint のデバッグ情報を出す (テストの `ElementHandle` に要る) |
+| `build.rs` | `ui/app.slint` のコンパイル。release 以外では Slint のデバッグ情報を出す (テストの `ElementHandle` に要る)。Windows 向けのときは、`embed-resource` で exe にアイコンとバージョン情報を埋め込む |
 | `ui/app.slint` | `MainWindow`: メニュー バー、ボタン列、自作の `Splitter`、2 つのツリー、場所の表示、ステータス バー。キーは全体の `FocusScope` だけで受ける |
 | `ui/tree.slint` | ツリーの共通部品 (`ListView` + `FocusScope`、行の高さ 22px、開閉の印、アイコン、選択、右クリックの `ContextMenuArea`) |
 | `ui/theme.slint`, `src/theme.rs` | 配色 (`Pal`、18 キー) と待ちの状態。色は `appearance::palette()` から入れる |
@@ -95,10 +105,23 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/winit_hook.rs` | winit のイベントを Slint より先に見る。`ModifiersChanged` で xkb の Control の状態 (CapsLock を Ctrl にする `caps:ctrl_modifier` を含む) を、Slint に Control の押下として教える |
 | `src/cli.rs` | コマンド ライン (`-h` / `--help`、`-V` / `--version`。xviewer と同じく先頭の引数だけを見る) |
 | `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About、エラー)。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
+| `src/icon_file.rs` | `rviewer.ico` を PNG から作り、検証する (テスト専用) |
 | `src/tests.rs` | 画面なしのテスト (`i-slint-backend-testing`)。スナップショットは `RVIEWER_SHOTS=<出力先> cargo test -p rviewer snapshots -- --ignored` |
-| `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した) |
+| `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した)。`rviewer.ico` は 6 つの PNG から作った、Windows の exe に埋め込むもの |
 
 外観は、system のとき 2 秒ごとに別スレッドで OS の明暗を調べて追従する (`shell.rs`。判定と時計は `Deps` で差し替える)。
+
+## `packaging/msix`
+
+Microsoft Store 向けの MSIX (x64、署名なし。署名は Store が行う)。`target/msix/` は作業用で、コミットしない。
+
+| ファイル | 内容 |
+|---|---|
+| `Package.appxmanifest` | マニフェスト。言語は、画面に合わせて `ja-JP` だけ。画像の作り方は先頭のコメント |
+| `Assets/` | `rviewer.svg` から winapp CLI で作った画像 |
+| `about.toml`, `about.hbs` | 依存ライブラリのライセンスの一覧を作る cargo-about の設定とひな形。使ってよいライセンスは `about.toml` の `accepted` だけ |
+| `package.ps1` | リリース ビルド、レイアウト (ライセンスの一覧を含む) の作成、MSIX の作成 (`-Run` で登録と起動)。Windows PowerShell 5.1 で読めるよう、BOM 付きの UTF-8 で保存する |
+| `STORE.md` | Store の掲載文 (日本語と英語) と、提出の手順の控え |
 
 ## `third_party/crossfont`
 
@@ -113,8 +136,8 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `third_party/crossfont/` | `third_party/crossfont/` | なし (ディレクトリごと) |
 | `Cargo.toml` の `[patch.crates-io]` | `Cargo.toml` | `[profile.dev] debug = 0` を足した |
 | `Makefile` | `Makefile` | 名前の置き換え。`build` / `check-windows` とアイコンの導入を足した |
-| `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。`runtime_dir` を削った。`Env::get` を公開した |
-| `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 起動を rviewer の流れに書き直した。`build.rs` はデバッグ情報を足した |
+| `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。パッケージ (MSIX) のときの場所を足した。`runtime_dir` を削った。`Env::get` を公開した |
+| `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 起動を rviewer の流れに書き直した。`build.rs` はデバッグ情報と、Windows の exe のリソースを足した |
 | `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` を足した。記録は `errlog` へ |
 | `crates/rviewer/src/errlog.rs` | `crates/rmemo/src/errlog.rs` | 環境変数を `RVIEWER_DEBUG`、場所を `osdep::data_dir` にした。キーの記録を起動の段階などの `debug` に置き換えた。パニックのフックは元のフックも呼ぶ。時刻にミリ秒を付けた |
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
