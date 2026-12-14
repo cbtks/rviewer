@@ -6,7 +6,8 @@
 #       .msix は作らず、パッケージとして登録して起動する (手元の確認用。開発者モードが要る)
 #       外すときは winapp unregister --manifest target\msix\Package.appxmanifest --output-appx-directory target\msix\AppX
 #
-# winapp CLI 0.8.0 で確かめた。Windows PowerShell 5.1 で読めるよう、BOM 付きの UTF-8 で保存する。
+# 依存ライブラリのライセンスの一覧を cargo-about で作って入れる (設定は about.toml と about.hbs)。
+# winapp CLI 0.8.0 と cargo-about 0.9.3 で確かめた。Windows PowerShell 5.1 で読めるよう、BOM 付きの UTF-8 で保存する。
 
 [CmdletBinding()]
 param(
@@ -66,6 +67,10 @@ try {
         throw 'cargo が見つかりません。Rust (https://rustup.rs) を入れてください。'
     }
 
+    if (-not (Get-Command cargo-about -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw 'cargo-about が見つかりません。cargo install cargo-about --locked --features cli で入れてください。'
+    }
+
     $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
     $target = Join-Path $root 'target'
     $work = Join-Path $target 'msix'
@@ -96,6 +101,14 @@ try {
     New-Item -ItemType Directory -Force -Path $assets | Out-Null
     Copy-Item -LiteralPath $exe -Destination $layout
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $layout
+    # exe に含まれる第三者のソフトウェアの、著作権表示とライセンス
+    Invoke-External cargo @('about', 'generate', '--locked', '--fail',
+        '-m', (Join-Path $root 'crates\rviewer\Cargo.toml'),
+        '-c', (Join-Path $PSScriptRoot 'about.toml'),
+        '-o', (Join-Path $layout 'THIRD-PARTY-NOTICES.txt'),
+        (Join-Path $PSScriptRoot 'about.hbs'))
+    $sysroot = & rustc --print sysroot
+    Copy-Item -LiteralPath (Join-Path $sysroot 'share\doc\rust\COPYRIGHT-library.html') -Destination $layout
     # app.ico はマニフェストから参照していない
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Assets') -File |
         Where-Object { $_.Name -ne 'app.ico' } |

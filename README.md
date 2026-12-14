@@ -344,7 +344,7 @@ packaging/msix/       Microsoft Store 向けのパッケージ (MSIX) のマニ�
 
 ### MSIX の作成 (Windows)
 
-Microsoft Store 向けのパッケージを、[winapp CLI](https://github.com/microsoft/winappCli) で作ります (0.8.0 で確かめています)。「自分でビルドする」の道具のほかに、winapp CLI を入れます。
+Microsoft Store 向けのパッケージを、[winapp CLI](https://github.com/microsoft/winappCli) で作ります (0.8.0 で確かめています)。「自分でビルドする」の道具のほかに、winapp CLI と、依存ライブラリのライセンスの一覧を作る [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`。0.9.3 で確かめています) を入れます。
 
 ```
 winget install --id Microsoft.WinAppCli -e
@@ -381,4 +381,4 @@ rviewer は MIT License です。詳細は [LICENSE](LICENSE) を参照。
 - UI には [Slint](https://slint.dev/) を、[Slint Royalty-free License](https://slint.dev/legal/royalty-free/) (Royalty-free 2.0) の条件で使っています。ヘルプメニューの「rviewer について」(About) に、条件で求められる `AboutSlint` を表示しています。
 - SSH、`~/.ssh/config` の解析、Markdown の HTML 化、外観や起動まわりの一部は、同じ作者の [rmemo](https://github.com/cbtks/rmemo) (MIT) のコードを写して、rviewer 用に直したものです。コピー元は [CLAUDE.md](CLAUDE.md) に書いてあります。
 - `third_party/crossfont` は、crossfont 0.9.0 (Apache-2.0) を取り込んだものです。Wayland で窓の見出しの日本語が化けるのを防ぐために使う `sctk-adwaita` が crossfont 0.8 を求めますが、これは Slint の fontique と `fontconfig-sys` の版が合わず同時に使えません。そこで `[patch.crates-io]` で 0.9.0 に差し替えています。winit が crossfont 0.9 に対応したら外します。
-- ほかの依存ライブラリのライセンスは、それぞれの配布元を参照してください。
+- ほかの依存ライブラリの著作権表示とライセンスは、MSIX に `THIRD-PARTY-NOTICES.txt` と `COPYRIGHT-library.html` (Rust の標準ライブラリ) として入れています。自分でビルドした exe には付きません。

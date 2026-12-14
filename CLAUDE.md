@@ -12,7 +12,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - テストの部分実行: `cargo test -p rviewer-core <テスト名の一部>` (例: `cargo test -p rviewer-core osdep::`)。
 - 静的確認: `make lint` (`cargo fmt --all --check` と `cargo clippy --workspace --all-targets -- -D warnings`)。コミットの前に通す。
 - Windows 向けの確認 (Linux 上): `make check-windows`。`rustup target add x86_64-pc-windows-gnu` が要る。SSH のライブラリ (ring) を入れた後は、mingw のコンパイラ (Ubuntu は `gcc-mingw-w64-x86-64`) も要る。`build.rs` が exe のリソースを作るので、`windres` (同じパッケージと一緒に入る binutils) も要る。実行は実機でしか確かめられない。
-- MSIX の作成 (Windows): `powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1`。`target\dist\rviewer_<版>.0_x64.msix` ができる。`-Run` を付けると、パッケージとして登録して起動する (開発者モードが要る)。外すコマンドは `package.ps1` の先頭のコメント。winapp CLI 0.8.0 で確かめた。winapp は初回に NuGet から `Microsoft.Windows.SDK.BuildTools` を取得する。
+- MSIX の作成 (Windows): `powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1`。`target\dist\rviewer_<版>.0_x64.msix` ができる。`-Run` を付けると、パッケージとして登録して起動する (開発者モードが要る)。外すコマンドは `package.ps1` の先頭のコメント。winapp CLI 0.8.0 と cargo-about 0.9.3 (`cargo install cargo-about --locked --features cli`) が要る。winapp は初回に NuGet から `Microsoft.Windows.SDK.BuildTools` を取得する。
 - アイコン (`rviewer.ico`) の作り直し: PNG を変えたら `RVIEWER_UPDATE_ICO=1` を付けて `cargo test -p rviewer ico_`。
 - Windows に `make` が無いときは、`Makefile` の中の cargo コマンドを直接実行する。
 - 導入と削除: `make install` / `make uninstall`。sudo は使わない。`PREFIX` の既定は `~/.local`。試すときは `PREFIX=$(mktemp -d)` を渡す。
@@ -46,6 +46,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - MSIX のマニフェスト (`packaging/msix/Package.appxmanifest`) の `Identity` の `Name` と `Publisher`、`PublisherDisplayName` は、Partner Center の製品 ID と一致させ、変えない。`Application` の `Id` も、公開の後は変えない。`Name` を変えざるを得ないときは、`osdep` の `OWN_FAMILY_PREFIX` も揃える (揃えないと、パッケージ版の場所を使わなくなる)。
 - Store に出す版は、出すたびに上げる。MSIX の版は `Cargo.toml` の版に `.0` を足したもので (`package.ps1` が付ける)、最後の数字 (Revision) は 0、最初の数字は 1 以上にする。`Cargo.toml` を上げたら、マニフェストの `Version` も合わせる。
 - MSVC の exe には Visual C++ のランタイムを含める (`.cargo/config.toml` の `crt-static`)。環境変数 `RUSTFLAGS` があると効かない。`package.ps1` は、ランタイムを要求する exe を包まずに止まる。
+- 依存ライブラリを足すか上げたら、`package.ps1` を通して、MSIX に入れるライセンスの一覧 (`target\msix\layout\THIRD-PARTY-NOTICES.txt`) を確かめる。`<copyright holders>` のままの項目は、`about.hbs` の先頭に著作権者を書く。
 - 保存するもの、通信先、外部に渡すものを変えたら、`PRIVACY.md` (日本語と英語) も直す。Store の掲載文は `packaging/msix/STORE.md`。
 
 ## 守ること
@@ -118,7 +119,8 @@ Microsoft Store 向けの MSIX (x64、署名なし。署名は Store が行う)�
 |---|---|
 | `Package.appxmanifest` | マニフェスト。言語は、画面に合わせて `ja-JP` だけ。画像の作り方は先頭のコメント |
 | `Assets/` | `rviewer.svg` から winapp CLI で作った画像 |
-| `package.ps1` | リリース ビルド、レイアウトの作成、MSIX の作成 (`-Run` で登録と起動)。Windows PowerShell 5.1 で読めるよう、BOM 付きの UTF-8 で保存する |
+| `about.toml`, `about.hbs` | 依存ライブラリのライセンスの一覧を作る cargo-about の設定とひな形。使ってよいライセンスは `about.toml` の `accepted` だけ |
+| `package.ps1` | リリース ビルド、レイアウト (ライセンスの一覧を含む) の作成、MSIX の作成 (`-Run` で登録と起動)。Windows PowerShell 5.1 で読めるよう、BOM 付きの UTF-8 で保存する |
 | `STORE.md` | Store の掲載文 (日本語と英語) と、提出の手順の控え |
 
 ## `third_party/crossfont`

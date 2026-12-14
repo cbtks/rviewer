@@ -1,0 +1,24 @@
+rviewer に含まれる第三者のソフトウェア / Third-party software included in rviewer
+
+rviewer.exe には、次のライブラリが含まれています。それぞれの著作権表示とライセンスを示します。
+rviewer.exe includes the following libraries. Their copyright notices and licenses are shown below.
+
+- Slint 1.19 (https://slint.dev/): Copyright (c) SixtyFPS GmbH. Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0 (https://slint.dev/legal/royalty-free/)
+- Rust standard library: COPYRIGHT-library.html
+
+下の MIT License のうち、著作権者の欄が <copyright holders> のものは、ライブラリにライセンス文が無いか、機械で読み取れなかったものです。著作権者は次のとおりです。
+Where the MIT License text below shows <copyright holders>, the copyright holders are:
+- windows-*, windows_*: Copyright (c) Microsoft Corporation
+- const-field-offset*, vtable*: Copyright (c) SixtyFPS GmbH
+
+{{#each licenses}}
+================================================================================
+{{{name}}} ({{{id}}})
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+
+{{/each}}

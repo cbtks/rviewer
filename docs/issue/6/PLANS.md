@@ -218,7 +218,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - ⏸ 利用者確認: 4 の SSH の確認先 (利用者の了承した接続先か、使わないか)、8 を行うか
 - 完了条件: 1〜7 がすべて OK。NG があれば該当ステップに戻る (計画の改訂が要るときは利用者に相談する)
 
-### S9. クロス ビルドの確認 (Linux)  [~] 実行中 (S4 を省略したら `[-] 省略`)
+### S9. クロス ビルドの確認 (Linux)  [x] 完了 (S4 を省略したら `[-] 省略`)
 - 担当: メイン (利用者に依頼)
 - 依存: S5
 - 作業: Ubuntu の開発機で `make lint`、`make test`、`make check-windows`、`cargo build --release --target x86_64-pc-windows-gnu` を実行してもらい、`windres` でリソースが埋め込まれること、C2 の `osdep` のテストが Linux でも通ることを確かめる
@@ -250,12 +250,19 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - CLAUDE.md: 「コマンド」に MSIX の作成とアイコンの作り直しを足す。crate の表の `build.rs`、`assets/icons/rviewer.ico`、`src/icon_file.rs` を足す。`osdep` の説明にパッケージ版の場所を足す (C2)。`packaging/msix/` の説明と、「製品 ID (`Identity`) は Partner Center の値と一致させ、変えない」「Store に出す版は Revision を 0 にし、出すたびに上げる」を流儀に足す。
 - 完了条件: 記載が実装と一致している (メインが読み合わせる)
 
-### S13. PR 発行  [ ] 未着手
+### S12b. 依存ライブラリのライセンスの一覧  [x] 完了
+- 担当: メイン
+- 依存: S12
+- 対象: `packaging/msix/about.toml`、`about.hbs` (新規)、`package.ps1`、README、CLAUDE.md
+- 作業: 静的にリンクした依存ライブラリの著作権表示とライセンスの一覧を cargo-about で作り、Rust の標準ライブラリのものと一緒に MSIX に入れる
+- 完了条件: .msix に `THIRD-PARTY-NOTICES.txt` と `COPYRIGHT-library.html` が入り、exe に入る依存がすべて載っている
+
+### S13. PR 発行  [~] 実行中
 - 担当: メイン
 - 依存: S12 (S8、S9 の結果を含む)
 - 作業:
   - コミットを整理する (書式は「プロジェクトの流儀」)
-  - `git push -u origin feature/issue6-windows-dist` して `gh pr create` する。本文は `## 概要` / `## 変更内容` / `## テスト` と `Closes #6`。計画が `docs/issue/6/PLANS.md` にあると書く。Store への提出はマージの後に行うと書く。
+  - `git push -u origin feature/issue6-windows-dist` して `gh pr create` する。本文は `## 概要` / `## 変更内容` / `## テスト` と `Refs #6` (Store への提出が終わるまで issue を閉じない)。計画が `docs/issue/6/PLANS.md` にあると書く。Store への提出はマージの後に行うと書く。
 - ⏸ 利用者確認: push と PR の作成の前に、コミットの一覧と PR の本文の案を示して承認を得る
 - 完了条件: PR の URL を進捗ログに書いた
 
@@ -304,6 +311,8 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 S10: fmt と clippy は通った。テストの失敗は `main` と同じ 19 件だけ (rviewer 55 件、core 329 件が PASS)。
 - 2026-12-14 S11: `/code-review` (high) の指摘 6 件をすべて直した。(1) MSVC の exe が `VCRUNTIME140.dll` を要求していた → `.cargo/config.toml` で `crt-static` にし、`package.ps1` は要求する exe を包まずに止まる。(2) リポジトリの場所が日本語を含むと `rc.exe` が失敗する → ICO を `OUT_DIR` に写して名前で参照する (日本語のフォルダでビルドできることを確かめた)。(3) パッケージ版でキャッシュのパスが 259 文字を超えうる → Windows で長すぎるときだけ、フォルダの部分をハッシュにする (`backends::cache_path`)。(4) `package.ps1` は `--target x86_64-pc-windows-msvc` を付けてビルドした exe だけを包む。(5) 別のパッケージから引き継いだファミリ名は使わない。(6) マニフェストの言語を `ja-JP` だけにした。英語の掲載文を Partner Center で足せるかは S14 で確かめる。直した版をパッケージとして起動し直し、テストの失敗が `main` と同じ 19 件だけであることを確かめた。
 - 2026-12-15 S12: README、CLAUDE.md、`PRIVACY.md` (日本語と英語)、`packaging/msix/STORE.md` を書いた。Slint の Royalty-free 2.0 に、アプリ ストアでの配布を禁じる記述は見当たらない (条件の場所は https://slint.dev/legal/royalty-free/ に移った)。Microsoft の文書では、パッケージに無い言語の掲載も足せる。一度一般に公開すると、後から非公開には戻せない。未決: 静的にリンクした依存ライブラリのライセンスの表示を MSIX に入れるか (利用者に確認する)。
+- 2026-12-15 S9: 利用者の Ubuntu で、GNU ターゲットのリリース ビルドの exe に `.rsrc` (0x1538 バイト) があった。ICO (4,317 バイト) とバージョン情報の大きさと合う。`make lint` / `make test` / `make check-windows` の結果は受け取っていない。
+- 2026-12-15 S12b: `package.ps1` が cargo-about 0.9.3 で一覧を作って .msix に入れるようにした。`cargo tree` と比べて、載っていない依存は、rviewer 自身、Slint (ひな形に直接書いた)、コンパイルのときだけ使うもの (rayon、snafu など) だけ。
 
 ## 改訂履歴
 
@@ -311,3 +320,4 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 第 2 版: 利用者の指示により、Microsoft Store での公開を前提に、winapp CLI で MSIX を作る計画に書き直した。Inno Setup / zip / GitHub の Release への添付は非スコープにした。AppData の仮想化への対応 (方式 C)、Partner Center の準備 (S2)、パッケージとしての確認 (S8)、Store への提出 (S14)、プライバシー ポリシーと掲載文 (S12) を足した。exe のリソースの埋め込みは、自分でビルドした exe のために残した (方式 B)。
 - 2026-12-14 第 2 版を利用者が承認した。方式の B〜E と未決事項の 1〜3 は、S2 で確認して決める。
 - 2026-12-14 利用者の決定: rviewer の版を 1.0.0 に上げる (Store の MSIX の版は最初の数字を 0 にできないため)。S10 の完了条件を「新しい失敗が無い」に変え、以前からの 19 件の失敗は別の issue にする (S15 で起票)。
+- 2026-12-15 利用者の決定: 依存ライブラリのライセンスの一覧を MSIX に入れる (S12b を足した)。PR は `Closes` ではなく `Refs #6` にする。

@@ -1,0 +1,29 @@
+# 依存ライブラリのライセンスの一覧 (THIRD-PARTY-NOTICES.txt) を作る cargo-about の設定。package.ps1 が使う。
+# accepted は、選べるときに先のものを使う。ここに無いライセンスの依存が増えると、package.ps1 が失敗する。
+# そのときは条件を読んで、配ってよいものだけを足す。
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+# exe に入らないもの
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# rviewer 自身 (LICENSE を別に入れる)
+private = { ignore = true }
+
+# COPYING という名前は cargo-about が見つけない。cmark などの表示も含むので、全文を入れる。
+# comrak を上げて「checksum」の警告が出たら、COPYING を読み直して値を直す。
+[comrak.clarify]
+license = "BSD-2-Clause"
+[[comrak.clarify.files]]
+path = "COPYING"
+checksum = "27293e2353ce5d83e07331ffc423051908b062787d148193b8927d50d9873bd5"
