@@ -257,7 +257,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 作業: 静的にリンクした依存ライブラリの著作権表示とライセンスの一覧を cargo-about で作り、Rust の標準ライブラリのものと一緒に MSIX に入れる
 - 完了条件: .msix に `THIRD-PARTY-NOTICES.txt` と `COPYRIGHT-library.html` が入り、exe に入る依存がすべて載っている
 
-### S13. PR 発行  [~] 実行中
+### S13. PR 発行  [x] 完了
 - 担当: メイン
 - 依存: S12 (S8、S9 の結果を含む)
 - 作業:
@@ -313,6 +313,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-15 S12: README、CLAUDE.md、`PRIVACY.md` (日本語と英語)、`packaging/msix/STORE.md` を書いた。Slint の Royalty-free 2.0 に、アプリ ストアでの配布を禁じる記述は見当たらない (条件の場所は https://slint.dev/legal/royalty-free/ に移った)。Microsoft の文書では、パッケージに無い言語の掲載も足せる。一度一般に公開すると、後から非公開には戻せない。未決: 静的にリンクした依存ライブラリのライセンスの表示を MSIX に入れるか (利用者に確認する)。
 - 2026-12-15 S9: 利用者の Ubuntu で、GNU ターゲットのリリース ビルドの exe に `.rsrc` (0x1538 バイト) があった。ICO (4,317 バイト) とバージョン情報の大きさと合う。`make lint` / `make test` / `make check-windows` の結果は受け取っていない。
 - 2026-12-15 S12b: `package.ps1` が cargo-about 0.9.3 で一覧を作って .msix に入れるようにした。`cargo tree` と比べて、載っていない依存は、rviewer 自身、Slint (ひな形に直接書いた)、コンパイルのときだけ使うもの (rayon、snafu など) だけ。
+- 2026-12-15 S13: PR を作った: https://github.com/cbtks/rviewer/pull/7
 
 ## 改訂履歴
 
