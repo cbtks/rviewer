@@ -266,7 +266,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - ⏸ 利用者確認: push と PR の作成の前に、コミットの一覧と PR の本文の案を示して承認を得る
 - 完了条件: PR の URL を進捗ログに書いた
 
-### S14. Store への提出  [ ] 未着手
+### S14. Store への提出  [~] 実行中
 - 担当: メイン (Partner Center での操作は利用者)
 - 依存: S13 のマージ後
 - 作業:
@@ -314,6 +314,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-15 S9: 利用者の Ubuntu で、GNU ターゲットのリリース ビルドの exe に `.rsrc` (0x1538 バイト) があった。ICO (4,317 バイト) とバージョン情報の大きさと合う。`make lint` / `make test` / `make check-windows` の結果は受け取っていない。
 - 2026-12-15 S12b: `package.ps1` が cargo-about 0.9.3 で一覧を作って .msix に入れるようにした。`cargo tree` と比べて、載っていない依存は、rviewer 自身、Slint (ひな形に直接書いた)、コンパイルのときだけ使うもの (rayon、snafu など) だけ。
 - 2026-12-15 S13: PR を作った: https://github.com/cbtks/rviewer/pull/7
+- 2026-12-15 S14 (途中): PR #7 がマージされた。`main` (bcf0ad0) で `rviewer_1.0.0.0_x64.msix` を作り (SHA-256 は 1f9ebc18 で始まる)、同じ中身をパッケージとして登録して起動できることを確かめた (確認の後に登録を外した)。プライバシー ポリシーなどの URL は開ける。Partner Center での提出は利用者が行う。この後の記録は `docs/issue6-store` ブランチに置く。
 
 ## 改訂履歴
 
