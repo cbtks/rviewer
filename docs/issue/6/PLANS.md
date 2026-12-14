@@ -237,7 +237,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
 - 完了条件: 未対応の指摘が無い。直した場合は S10 を再実行して通る
 
-### S12. ドキュメントと Store の掲載文の用意  [~] 実行中
+### S12. ドキュメントと Store の掲載文の用意  [x] 完了
 - 担当: general-purpose
 - 依存: S11
 - 対象: `README.md`、`CLAUDE.md`、`PRIVACY.md` (新規)、`packaging/msix/STORE.md` (新規)
@@ -303,6 +303,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 版を `1.0.0` に上げた (`Cargo.toml`、マニフェスト)。
 - 2026-12-14 S10: fmt と clippy は通った。テストの失敗は `main` と同じ 19 件だけ (rviewer 55 件、core 329 件が PASS)。
 - 2026-12-14 S11: `/code-review` (high) の指摘 6 件をすべて直した。(1) MSVC の exe が `VCRUNTIME140.dll` を要求していた → `.cargo/config.toml` で `crt-static` にし、`package.ps1` は要求する exe を包まずに止まる。(2) リポジトリの場所が日本語を含むと `rc.exe` が失敗する → ICO を `OUT_DIR` に写して名前で参照する (日本語のフォルダでビルドできることを確かめた)。(3) パッケージ版でキャッシュのパスが 259 文字を超えうる → Windows で長すぎるときだけ、フォルダの部分をハッシュにする (`backends::cache_path`)。(4) `package.ps1` は `--target x86_64-pc-windows-msvc` を付けてビルドした exe だけを包む。(5) 別のパッケージから引き継いだファミリ名は使わない。(6) マニフェストの言語を `ja-JP` だけにした。英語の掲載文を Partner Center で足せるかは S14 で確かめる。直した版をパッケージとして起動し直し、テストの失敗が `main` と同じ 19 件だけであることを確かめた。
+- 2026-12-15 S12: README、CLAUDE.md、`PRIVACY.md` (日本語と英語)、`packaging/msix/STORE.md` を書いた。Slint の Royalty-free 2.0 に、アプリ ストアでの配布を禁じる記述は見当たらない (条件の場所は https://slint.dev/legal/royalty-free/ に移った)。Microsoft の文書では、パッケージに無い言語の掲載も足せる。一度一般に公開すると、後から非公開には戻せない。未決: 静的にリンクした依存ライブラリのライセンスの表示を MSIX に入れるか (利用者に確認する)。
 
 ## 改訂履歴
 
