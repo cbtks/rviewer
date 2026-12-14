@@ -3,6 +3,7 @@
 // rviewer の都合で変えた点: フォントと改行 (DocPath / Newline に依存) の部分を削り、
 // 名前と環境変数を RVIEWER に変え、二重起動用の runtime_dir を削った。
 // 設定の場所は Linux では `~/.config/rviewer` (xviewer と同じ作り)。
+// Windows のパッケージ (MSIX) として動いているときの場所 (`package_family`) を足した。
 
 //! OS ごとの違い (設定・キャッシュ・データの場所、URL を開く)。
 //!
@@ -35,6 +36,8 @@ impl Os {
 #[derive(Debug, Clone, Default)]
 pub struct Env {
     vars: HashMap<String, String>,
+    /// パッケージ (MSIX) のファミリ名。パッケージとして動いていなければ None。
+    package_family: Option<String>,
     /// ホームディレクトリ。
     pub home: PathBuf,
 }
@@ -44,6 +47,7 @@ impl Env {
     pub fn new(home: impl Into<PathBuf>) -> Self {
         Env {
             vars: HashMap::new(),
+            package_family: None,
             home: home.into(),
         }
     }
@@ -54,10 +58,18 @@ impl Env {
         self
     }
 
+    /// パッケージ (MSIX) のファミリ名を設定する。空文字は「無い」として扱う。
+    pub fn with_package_family(mut self, name: impl Into<String>) -> Self {
+        self.package_family = Some(name.into()).filter(|n| !n.is_empty());
+        self
+    }
+
     /// 実行中のプロセスの環境変数とホーム (取れなければ `.`)。UTF-8 でない値は無いものとして扱う。
+    /// Windows のパッケージとして動いているときは、そのファミリ名も入れる。
     pub fn from_process() -> Self {
         Env {
             vars: std::env::vars().collect(),
+            package_family: current_package_family(),
             home: std::env::home_dir().unwrap_or_else(|| PathBuf::from(".")),
         }
     }
@@ -69,23 +81,105 @@ impl Env {
             .map(String::as_str)
             .filter(|v| !v.is_empty())
     }
+
+    /// パッケージ (MSIX) のファミリ名。パッケージとして動いていなければ None。
+    pub fn package_family(&self) -> Option<&str> {
+        self.package_family.as_deref()
+    }
+}
+
+/// 実行中のプロセスのパッケージのファミリ名。プロセスの間は変わらないので、1 回だけ調べる。
+#[cfg(windows)]
+fn current_package_family() -> Option<String> {
+    static FAMILY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FAMILY.get_or_init(query_package_family).clone()
+}
+
+/// パッケージは Windows だけにある。
+#[cfg(not(windows))]
+fn current_package_family() -> Option<String> {
+    None
+}
+
+/// Windows API にファミリ名を尋ねる。パッケージでない (`APPMODEL_ERROR_NO_PACKAGE`) ときと、
+/// ほかの失敗は None (パッケージなしと同じ場所を使う)。
+#[cfg(windows)]
+fn query_package_family() -> Option<String> {
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
+
+    let mut len = 0u32;
+    // SAFETY: len は有効な変数。長さ 0 なので、API はバッファー (null) に書かず、要る長さだけを len に入れる。
+    let rc = unsafe { GetCurrentPackageFamilyName(&mut len, std::ptr::null_mut()) };
+    if rc != ERROR_INSUFFICIENT_BUFFER {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    // SAFETY: buf は len 文字分 (終端の NUL を含む) の書き込める領域で、呼び出しの間は生きている。
+    let rc = unsafe { GetCurrentPackageFamilyName(&mut len, buf.as_mut_ptr()) };
+    if rc != ERROR_SUCCESS {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16(&buf[..end])
+        .ok()
+        .filter(|n| !n.is_empty())
+}
+
+/// `%LOCALAPPDATA%` (無ければ `~/AppData/Local`)。
+fn local_app_data(env: &Env) -> PathBuf {
+    match env.get("LOCALAPPDATA") {
+        Some(l) => PathBuf::from(l),
+        None => env.home.join("AppData").join("Local"),
+    }
+}
+
+/// パッケージ (MSIX) の AppData の実の場所: `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache`。
+/// パッケージとして動いていなければ None。
+///
+/// パッケージのアプリが AppData に書いたファイルは、Windows がこの下の `Roaming` と `Local` に振り替える。
+/// パッケージの外のアプリ (memo、ブラウザなど) からは元のパスで見えないので、
+/// 渡したパスをそのまま開けるように、rviewer は初めから振り替え先のパスを使う。
+fn package_local_cache(env: &Env) -> Option<PathBuf> {
+    let family = env.package_family()?;
+    Some(
+        local_app_data(env)
+            .join("Packages")
+            .join(family)
+            .join("LocalCache"),
+    )
+}
+
+/// Windows の、ローミングする AppData の下の rviewer のフォルダ。
+fn windows_roaming(env: &Env) -> PathBuf {
+    let base = match (package_local_cache(env), env.get("APPDATA")) {
+        (Some(p), _) => p.join("Roaming"),
+        (None, Some(a)) => PathBuf::from(a),
+        (None, None) => env.home.join("AppData").join("Roaming"),
+    };
+    base.join("rviewer")
+}
+
+/// Windows の、ローミングしない AppData の下の rviewer のフォルダ。
+fn windows_local(env: &Env) -> PathBuf {
+    let base = match package_local_cache(env) {
+        Some(p) => p.join("Local"),
+        None => local_app_data(env),
+    };
+    base.join("rviewer")
 }
 
 /// 設定の保存先 (config.json など)。`RVIEWER_DIR` が最優先。作成はしない。
 /// 次に Windows は `%APPDATA%\rviewer` (無ければ `~/AppData/Roaming/rviewer`)、
 /// それ以外は `${XDG_CONFIG_HOME:-~/.config}/rviewer`。
+/// パッケージ (MSIX) として動いているときは `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\Roaming\rviewer`
+/// (理由は `package_local_cache`)。
 pub fn config_dir(os: Os, env: &Env) -> PathBuf {
     if let Some(d) = env.get("RVIEWER_DIR") {
         return PathBuf::from(d);
     }
     match os {
-        Os::Windows => {
-            let base = match env.get("APPDATA") {
-                Some(a) => PathBuf::from(a),
-                None => env.home.join("AppData").join("Roaming"),
-            };
-            base.join("rviewer")
-        }
+        Os::Windows => windows_roaming(env),
         Os::Linux => {
             let base = match env.get("XDG_CONFIG_HOME") {
                 Some(d) => PathBuf::from(d),
@@ -99,18 +193,14 @@ pub fn config_dir(os: Os, env: &Env) -> PathBuf {
 /// キャッシュ (git の clone、取り寄せたファイル) の置き場所。作成はしない。
 /// `RVIEWER_DIR` があるときはその下の `cache` (テストや手動の確認を隔離するため)。
 /// 無ければ Windows は `%LOCALAPPDATA%\rviewer\cache`、それ以外は `${XDG_CACHE_HOME:-~/.cache}/rviewer`。
+/// パッケージ (MSIX) として動いているときは `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\Local\rviewer\cache`
+/// (理由は `package_local_cache`)。
 pub fn cache_dir(os: Os, env: &Env) -> PathBuf {
     if let Some(d) = env.get("RVIEWER_DIR") {
         return PathBuf::from(d).join("cache");
     }
     match os {
-        Os::Windows => {
-            let base = match env.get("LOCALAPPDATA") {
-                Some(l) => PathBuf::from(l),
-                None => env.home.join("AppData").join("Local"),
-            };
-            base.join("rviewer").join("cache")
-        }
+        Os::Windows => windows_local(env).join("cache"),
         Os::Linux => {
             let base = match env.get("XDG_CACHE_HOME") {
                 Some(d) => PathBuf::from(d),
@@ -124,18 +214,14 @@ pub fn cache_dir(os: Os, env: &Env) -> PathBuf {
 /// 利用者が置くデータ (mermaid.min.js など) の場所。作成はしない。キャッシュと違い、消えてよいものではない。
 /// `RVIEWER_DIR` があるときはその下の `data`。
 /// 無ければ Windows は `%LOCALAPPDATA%\rviewer`、それ以外は `${XDG_DATA_HOME:-~/.local/share}/rviewer`。
+/// パッケージ (MSIX) として動いているときは `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\Local\rviewer`
+/// (理由は `package_local_cache`)。
 pub fn data_dir(os: Os, env: &Env) -> PathBuf {
     if let Some(d) = env.get("RVIEWER_DIR") {
         return PathBuf::from(d).join("data");
     }
     match os {
-        Os::Windows => {
-            let base = match env.get("LOCALAPPDATA") {
-                Some(l) => PathBuf::from(l),
-                None => env.home.join("AppData").join("Local"),
-            };
-            base.join("rviewer")
-        }
+        Os::Windows => windows_local(env),
         Os::Linux => {
             let base = match env.get("XDG_DATA_HOME") {
                 Some(d) => PathBuf::from(d),
@@ -305,5 +391,89 @@ mod tests {
             config_dir(WIN, &env),
             Path::new("/h/AppData/Roaming/rviewer")
         );
+    }
+
+    const FAMILY: &str = "cbtks.rviewer_0123456789abc";
+
+    /// 3 つの場所 (設定、キャッシュ、データ)。
+    fn dirs(os: Os, env: &Env) -> [PathBuf; 3] {
+        [config_dir(os, env), cache_dir(os, env), data_dir(os, env)]
+    }
+
+    fn paths(p: [&str; 3]) -> [PathBuf; 3] {
+        p.map(PathBuf::from)
+    }
+
+    #[test]
+    fn package_family_dirs() {
+        let plain = home(Path::new("/h"))
+            .with("APPDATA", "/r")
+            .with("LOCALAPPDATA", "/l");
+        let packaged = plain.clone().with_package_family(FAMILY);
+        assert_eq!(plain.package_family(), None);
+        assert_eq!(packaged.package_family(), Some(FAMILY));
+
+        assert_eq!(
+            dirs(WIN, &plain),
+            paths(["/r/rviewer", "/l/rviewer/cache", "/l/rviewer"])
+        );
+        assert_eq!(
+            dirs(WIN, &packaged),
+            paths([
+                "/l/Packages/cbtks.rviewer_0123456789abc/LocalCache/Roaming/rviewer",
+                "/l/Packages/cbtks.rviewer_0123456789abc/LocalCache/Local/rviewer/cache",
+                "/l/Packages/cbtks.rviewer_0123456789abc/LocalCache/Local/rviewer",
+            ])
+        );
+        // Linux ではファミリ名を無視する
+        let linux = paths([
+            "/h/.config/rviewer",
+            "/h/.cache/rviewer",
+            "/h/.local/share/rviewer",
+        ]);
+        assert_eq!(dirs(LIN, &plain), linux);
+        assert_eq!(dirs(LIN, &packaged), linux);
+
+        // RVIEWER_DIR が最優先
+        for env in [plain, packaged] {
+            let env = env.with("RVIEWER_DIR", "/m");
+            for os in [WIN, LIN] {
+                assert_eq!(dirs(os, &env), paths(["/m", "/m/cache", "/m/data"]));
+            }
+        }
+    }
+
+    // LOCALAPPDATA が無ければホームから組む。APPDATA はパッケージの場所に関わらない
+    #[test]
+    fn package_family_without_localappdata() {
+        let env = home(Path::new("/h"))
+            .with("APPDATA", "/r")
+            .with_package_family(FAMILY);
+        let base = Path::new("/h/AppData/Local/Packages")
+            .join(FAMILY)
+            .join("LocalCache");
+        assert_eq!(
+            dirs(WIN, &env),
+            [
+                base.join("Roaming/rviewer"),
+                base.join("Local/rviewer/cache"),
+                base.join("Local/rviewer"),
+            ]
+        );
+    }
+
+    // 空のファミリ名は「無い」として扱う
+    #[test]
+    fn empty_package_family_is_ignored() {
+        let plain = home(Path::new("/h")).with("LOCALAPPDATA", "/l");
+        let env = plain.clone().with_package_family("");
+        assert_eq!(env.package_family(), None);
+        assert_eq!(dirs(WIN, &env), dirs(WIN, &plain));
+    }
+
+    // テストのプロセスはパッケージではない
+    #[test]
+    fn test_process_has_no_package_family() {
+        assert_eq!(Env::from_process().package_family(), None);
     }
 }

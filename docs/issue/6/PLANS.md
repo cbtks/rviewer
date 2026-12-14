@@ -113,6 +113,9 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 実行エイリアス: E の推奨。
 - winget への登録: Store のアプリは winget の `msstore` ソースから入れられるので要らない。
 - #4 (窓が黒いまま固まる): 別件。
+- Windows で以前から失敗しているテスト 19 件 (rviewer-core 17 件、rviewer 2 件。`main` でも同じ): `file://C:\...` の URL をキャッシュのフォルダ名に使えない (gitrepo、model の git のテスト)、`Os::Linux` を渡すテストが Windows の `\` 区切りのパスに合わない、など。配布物とは別件。扱いは S10 で利用者に確認する。
+- 同じファイルへの同時の取り寄せが、Windows で「アクセスが拒否されました」になる (`backends.rs` の `test_store_concurrent_same_destination`): 上の 19 件の 1 つだが、製品でも起こりうる。以前からある別件。
+- リポジトリの置き場所のパスに日本語があるとき、`.rc` に書く ICO の絶対パスが原因で `rc.exe` が失敗するおそれ (未確認): 今の開発機では起きない。
 
 ## ステップ
 
@@ -135,7 +138,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - ⏸ 利用者確認: アカウントと名前の予約、製品 ID、方式の B〜E、未決事項の 1〜3
 - 完了条件: 製品 ID と方式の決定が PLANS.md に書かれている
 
-### S3. アイコンの ICO とテスト  [~] 実行中 (B で埋め込まないと決めたら `[-] 省略`)
+### S3. アイコンの ICO とテスト  [x] 完了 (B で埋め込まないと決めたら `[-] 省略`)
 - 担当: general-purpose
 - 依存: S2
 - 対象: `crates/rviewer/src/icon_file.rs` (新規、`#[cfg(test)]` のみ)、`crates/rviewer/src/main.rs` (`mod` の宣言)、`crates/rviewer/assets/icons/rviewer.ico` (新規)
@@ -146,7 +149,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - PowerShell で `$env:RVIEWER_UPDATE_ICO=1; cargo test -p rviewer ico_; Remove-Item Env:RVIEWER_UPDATE_ICO` を実行して `rviewer.ico` を作り、コミットする。
 - 完了条件: 環境変数なしで `cargo test -p rviewer ico_` が PASS。エクスプローラーで `rviewer.ico` が rviewer のアイコンに見える (メインが目で確かめる)
 
-### S4. exe へのリソースの埋め込み  [~] 実行中 (B で埋め込まないと決めたら `[-] 省略`)
+### S4. exe へのリソースの埋め込み  [x] 完了 (B で埋め込まないと決めたら `[-] 省略`)
 - 担当: general-purpose
 - 依存: S3
 - 対象: `crates/rviewer/build.rs`、`crates/rviewer/Cargo.toml` (`[build-dependencies]` に `embed-resource`)
@@ -159,7 +162,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - `(Get-Item target\release\rviewer.exe).VersionInfo | Format-List ProductVersion,FileVersion,FileDescription,ProductName` が `0.1.0` と `rviewer` を返す。
   - エクスプローラーで `rviewer.exe` が rviewer のアイコンで出る (メインが目で確かめる)。
 
-### S5. AppData の仮想化への対応  [~] 実行中
+### S5. AppData の仮想化への対応  [x] 完了
 - 担当: general-purpose
 - 依存: S2
 - C2 に決まった場合:
@@ -187,7 +190,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - 画像は `Assets/` にコミットする。どの画像をどの大きさで作ったかを、マニフェストの先頭のコメントに書く (作り直しは `winapp manifest update-assets`)。
 - 完了条件: `packaging/msix/` にマニフェストと画像があり、マニフェストの値が S2 の製品 ID と一致する。S7 のパッケージ作成が通る
 
-### S7. MSIX を作るスクリプト  [ ] 未着手
+### S7. MSIX を作るスクリプト  [~] 実行中
 - 担当: general-purpose
 - 依存: S4 (省略なら S3 抜きで S2)、S5、S6
 - 対象: `packaging/msix/package.ps1` (新規)
@@ -293,6 +296,8 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 S2: 方式の B〜E と未決事項の 1〜3 は、すべて推奨どおりに決まった (C は C2)。製品 ID を受け取った。開発者モードはまだ有効でない (`AppModelUnlock` に値が無い)。S8 の前に利用者に依頼する。
 - 2026-12-14 開発者モードが有効になった (`AllowDevelopmentWithoutDevLicense = 1`)。
 - 2026-12-14 S6: `packaging/msix/` にマニフェストと画像 (83 個) を作った。`manifest generate` の `--entrypoint` には実在する exe が要る。明るいテーマ用の画像は `update-assets --light-image` にも同じ SVG を渡さないと仮の画像が残る。`ProcessorArchitecture="x64"` を足した。`winapp package` は初回に NuGet の `Microsoft.Windows.SDK.BuildTools` (76 MB) を `~/.nuget/packages` に取得する。`Package.appxmanifest` をレイアウトに置くと余分なファイルとして .msix に入るので、S7 では外に置いて `--manifest` で渡す。`Application` の `Id` は `cbtks.rviewer` (公開の後は変えない)。表示倍率ごとの画像は S8 で確かめる。
+- 2026-12-14 S3, S4: `rviewer.ico` とテスト 2 件、exe のアイコンとバージョン情報を入れた。exe の `VersionInfo` は 0.1.0 / rviewer。取り出したアイコンは 6 つの大きさとも正しい。.NET の `System.Drawing.Icon` は 48px の項目を読めない (リスク 9)。Windows API では読める。
+- 2026-12-14 S5: C2 を実装した。`Env::from_process()` が core と `errlog` の各所から呼ばれるので、ファミリ名は `main.rs` ではなく `osdep` の中で取る形にした (`crates/rviewer` は変えていない。`errlog` への記録も入れていない)。`osdep::` の 14 件は PASS。全件では 19 件が失敗するが、`main` でも同じテストが失敗する。キャッシュのパスが 60 文字ほど長くなるので、深い階層のファイルを S8 で確かめる。
 
 ## 改訂履歴
 
