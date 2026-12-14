@@ -190,7 +190,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - 画像は `Assets/` にコミットする。どの画像をどの大きさで作ったかを、マニフェストの先頭のコメントに書く (作り直しは `winapp manifest update-assets`)。
 - 完了条件: `packaging/msix/` にマニフェストと画像があり、マニフェストの値が S2 の製品 ID と一致する。S7 のパッケージ作成が通る
 
-### S7. MSIX を作るスクリプト  [~] 実行中
+### S7. MSIX を作るスクリプト  [x] 完了
 - 担当: general-purpose
 - 依存: S4 (省略なら S3 抜きで S2)、S5、S6
 - 対象: `packaging/msix/package.ps1` (新規)
@@ -204,7 +204,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   7. 引数 `-Run` を付けたときは、代わりに `winapp run target/msix/layout` でパッケージとして登録して起動する (手元の確認用)
 - 完了条件: `powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1` が終了コード 0 で終わり、`target\dist\rviewer_0.1.0.0_x64.msix` ができる。`target/` は `.gitignore` で無視されている
 
-### S8. パッケージとしての手動確認 (Windows 11)  [ ] 未着手
+### S8. パッケージとしての手動確認 (Windows 11)  [~] 実行中
 - 担当: メイン (利用者と一緒に)
 - 依存: S7
 - 作業: `package.ps1 -Run` で登録して、次を確かめ、結果を進捗ログに書く。パッケージ版は、C2 なら設定がパッケージの場所になるので、実際の `%APPDATA%\rviewer` には触れない (C1 なら触れるので、`RVIEWER_DIR` を付けて起動できるかを先に確かめ、できなければ利用者の了承を得る)。
@@ -298,6 +298,8 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 S6: `packaging/msix/` にマニフェストと画像 (83 個) を作った。`manifest generate` の `--entrypoint` には実在する exe が要る。明るいテーマ用の画像は `update-assets --light-image` にも同じ SVG を渡さないと仮の画像が残る。`ProcessorArchitecture="x64"` を足した。`winapp package` は初回に NuGet の `Microsoft.Windows.SDK.BuildTools` (76 MB) を `~/.nuget/packages` に取得する。`Package.appxmanifest` をレイアウトに置くと余分なファイルとして .msix に入るので、S7 では外に置いて `--manifest` で渡す。`Application` の `Id` は `cbtks.rviewer` (公開の後は変えない)。表示倍率ごとの画像は S8 で確かめる。
 - 2026-12-14 S3, S4: `rviewer.ico` とテスト 2 件、exe のアイコンとバージョン情報を入れた。exe の `VersionInfo` は 0.1.0 / rviewer。取り出したアイコンは 6 つの大きさとも正しい。.NET の `System.Drawing.Icon` は 48px の項目を読めない (リスク 9)。Windows API では読める。
 - 2026-12-14 S5: C2 を実装した。`Env::from_process()` が core と `errlog` の各所から呼ばれるので、ファミリ名は `main.rs` ではなく `osdep` の中で取る形にした (`crates/rviewer` は変えていない。`errlog` への記録も入れていない)。`osdep::` の 14 件は PASS。全件では 19 件が失敗するが、`main` でも同じテストが失敗する。キャッシュのパスが 60 文字ほど長くなるので、深い階層のファイルを S8 で確かめる。
+- 2026-12-14 S7: `package.ps1` で `target/dist/rviewer_0.1.0.0_x64.msix` (約 10 MB) ができた。登録を外すコマンドは `winapp unregister --manifest target\msix\Package.appxmanifest --output-appx-directory target\msix\AppX`。Microsoft の文書では Store に出す MSIX の版の最初の数字は 0 にできないので、0.1.0.0 のままでは提出できないおそれがある。版をどうするかを利用者に確認する。
+- 2026-12-14 S8 (途中): `package.ps1 -Run` で登録して起動できた (ファミリ名 `cbtks.rviewer_z197jy3cq298p`)。窓を閉じると、設定は `LocalCache\Roaming\rviewer\config.json` に書かれ、実際の `%APPDATA%\rviewer\config.json` は変わらなかった。スタート メニューの一覧にも載った。見た目と、外部のアプリで開く操作は利用者の確認待ち。
 
 ## 改訂履歴
 
