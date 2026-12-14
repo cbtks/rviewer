@@ -21,17 +21,19 @@ fn embed_windows_resource() {
     // slint_build が `rerun-if-changed` を出すので、書かないと .ico の変更に気付かない。
     println!("cargo:rerun-if-changed={}", icon.display());
 
-    let rc = Path::new(&std::env::var("OUT_DIR").unwrap()).join("rviewer.rc");
-    std::fs::write(&rc, resource_script(&icon)).unwrap();
+    // .rc からは名前だけで参照する。絶対パスを書くと、リポジトリの場所が日本語を含むときに rc.exe が読めない。
+    let out = std::env::var("OUT_DIR").unwrap();
+    let out = Path::new(&out);
+    std::fs::copy(&icon, out.join("rviewer.ico")).unwrap();
+    let rc = out.join("rviewer.rc");
+    std::fs::write(&rc, resource_script()).unwrap();
     embed_resource::compile(&rc, embed_resource::NONE)
         .manifest_required()
         .unwrap();
 }
 
 /// リソース スクリプトの中身。rc.exe は文字コードを取り違えうるので、ここに ASCII 以外を書かない。
-fn resource_script(icon: &Path) -> String {
-    // `\` は .rc の文字列の中ではエスケープになる。
-    let icon = icon.display().to_string().replace('\\', "/");
+fn resource_script() -> String {
     let version = env!("CARGO_PKG_VERSION");
     let numbers = concat!(
         env!("CARGO_PKG_VERSION_MAJOR"),
@@ -43,7 +45,7 @@ fn resource_script(icon: &Path) -> String {
     );
     // FILEOS 0x40004 は VOS_NT_WINDOWS32、FILETYPE 0x1 は VFT_APP。041104B0 は日本語 (0x0411) と Unicode (1200)。
     format!(
-        r#"1 ICON "{icon}"
+        r#"1 ICON "rviewer.ico"
 
 1 VERSIONINFO
 FILEVERSION {numbers}

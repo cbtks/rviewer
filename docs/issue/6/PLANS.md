@@ -115,7 +115,6 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - #4 (窓が黒いまま固まる): 別件。
 - Windows で以前から失敗しているテスト 19 件 (rviewer-core 17 件、rviewer 2 件。`main` でも同じ): `file://C:\...` の URL をキャッシュのフォルダ名に使えない (gitrepo、model の git のテスト)、`Os::Linux` を渡すテストが Windows の `\` 区切りのパスに合わない、など。配布物とは別件。扱いは S10 で利用者に確認する。
 - 同じファイルへの同時の取り寄せが、Windows で「アクセスが拒否されました」になる (`backends.rs` の `test_store_concurrent_same_destination`): 上の 19 件の 1 つだが、製品でも起こりうる。以前からある別件。
-- リポジトリの置き場所のパスに日本語があるとき、`.rc` に書く ICO の絶対パスが原因で `rc.exe` が失敗するおそれ (未確認): 今の開発機では起きない。
 
 ## ステップ
 
@@ -182,7 +181,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - `$env:WINAPP_CLI_TELEMETRY_OPTOUT=1` のうえで、`winapp manifest generate packaging/msix --template packaged --package-name <Identity/Name> --publisher-name "<Identity/Publisher>" --version 0.1.0.0 --description "ローカル / SSH / git リポジトリのファイルビューア" --entrypoint rviewer.exe --logo-path crates/rviewer/assets/icons/rviewer.svg` を実行する。SVG を受け付けなければ `rviewer-256.png` から 400x400 以上の PNG を作るのではなく、`update-assets` に SVG を渡して試し、だめなら利用者に相談する (画像を引き伸ばさない)。
   - できたマニフェストを、次のとおりに直す:
     - `Identity` の `Name` / `Publisher` / `Version`、`Properties` の `DisplayName` (`rviewer`)、`PublisherDisplayName` は S2 の製品 ID と一致させる。
-    - `Resources` は `ja-JP` と `en-US`。
+    - `Resources` は `ja-JP` だけ (画面が日本語だけのため。S11 で `en-US` を外した)。
     - `TargetDeviceFamily Name="Windows.Desktop"`。`MinVersion` は `10.0.17763.0` (C1 なら `10.0.19041.0`)、`MaxVersionTested` は `10.0.26100.0`。
     - `Application` の `Executable="rviewer.exe"`、`EntryPoint="Windows.FullTrustApplication"`。`uap:VisualElements` の `DisplayName`、`Description`、`BackgroundColor="transparent"`。
     - `Capabilities` は `rescap:Capability Name="runFullTrust"` と `Capability Name="internetClient"` (SSH と git の通信のため。full trust では必須ではないが、Store の説明と合わせる)。C1 なら上の 2 つも。
@@ -219,7 +218,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - ⏸ 利用者確認: 4 の SSH の確認先 (利用者の了承した接続先か、使わないか)、8 を行うか
 - 完了条件: 1〜7 がすべて OK。NG があれば該当ステップに戻る (計画の改訂が要るときは利用者に相談する)
 
-### S9. クロス ビルドの確認 (Linux)  [ ] 未着手 (S4 を省略したら `[-] 省略`)
+### S9. クロス ビルドの確認 (Linux)  [~] 実行中 (S4 を省略したら `[-] 省略`)
 - 担当: メイン (利用者に依頼)
 - 依存: S5
 - 作業: Ubuntu の開発機で `make lint`、`make test`、`make check-windows`、`cargo build --release --target x86_64-pc-windows-gnu` を実行してもらい、`windres` でリソースが埋め込まれること、C2 の `osdep` のテストが Linux でも通ることを確かめる
@@ -232,13 +231,13 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 作業: `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`
 - 完了条件: fmt と clippy が通る。テストは、Windows で以前から失敗している 19 件 (`main` でも失敗する) のほかに失敗が無い。新しい失敗があれば原因を特定し、該当ステップに戻る
 
-### S11. レビュー  [~] 実行中
+### S11. レビュー  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S10
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
 - 完了条件: 未対応の指摘が無い。直した場合は S10 を再実行して通る
 
-### S12. ドキュメントと Store の掲載文の用意  [ ] 未着手
+### S12. ドキュメントと Store の掲載文の用意  [~] 実行中
 - 担当: general-purpose
 - 依存: S11
 - 対象: `README.md`、`CLAUDE.md`、`PRIVACY.md` (新規)、`packaging/msix/STORE.md` (新規)
@@ -303,6 +302,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 S8: 利用者の確認で 1〜6 はすべて OK (スタート メニューとタスク バーのアイコン、ピン留め、git のリソース、Markdown をブラウザで、テキストを memo / メモ帳で開く、深い階層のファイル、外観の追従)。SSH の接続先でも問題なし。`winapp unregister` でスタート メニューから消え、パッケージの設定とキャッシュも消えた。実際の `%APPDATA%\rviewer\config.json` は変わらなかった。8 (Windows App Certification Kit) は行っていない。
 - 2026-12-14 版を `1.0.0` に上げた (`Cargo.toml`、マニフェスト)。
 - 2026-12-14 S10: fmt と clippy は通った。テストの失敗は `main` と同じ 19 件だけ (rviewer 55 件、core 329 件が PASS)。
+- 2026-12-14 S11: `/code-review` (high) の指摘 6 件をすべて直した。(1) MSVC の exe が `VCRUNTIME140.dll` を要求していた → `.cargo/config.toml` で `crt-static` にし、`package.ps1` は要求する exe を包まずに止まる。(2) リポジトリの場所が日本語を含むと `rc.exe` が失敗する → ICO を `OUT_DIR` に写して名前で参照する (日本語のフォルダでビルドできることを確かめた)。(3) パッケージ版でキャッシュのパスが 259 文字を超えうる → Windows で長すぎるときだけ、フォルダの部分をハッシュにする (`backends::cache_path`)。(4) `package.ps1` は `--target x86_64-pc-windows-msvc` を付けてビルドした exe だけを包む。(5) 別のパッケージから引き継いだファミリ名は使わない。(6) マニフェストの言語を `ja-JP` だけにした。英語の掲載文を Partner Center で足せるかは S14 で確かめる。直した版をパッケージとして起動し直し、テストの失敗が `main` と同じ 19 件だけであることを確かめた。
 
 ## 改訂履歴
 

@@ -1,0 +1,4 @@
+# Visual C++ のランタイム (VCRUNTIME140.dll) を exe に含める。
+# 入っていない PC (Store から入れる利用者を含む) でも起動できるようにするため。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

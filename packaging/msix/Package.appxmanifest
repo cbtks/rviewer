@@ -49,10 +49,9 @@
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
 
-  <!-- 先に書いた言語が既定になる -->
+  <!-- 画面は日本語だけなので、日本語だけを書く。英語の掲載文は Partner Center で足す -->
   <Resources>
     <Resource Language="ja-JP" />
-    <Resource Language="en-US" />
   </Resources>
 
   <Applications>

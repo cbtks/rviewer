@@ -88,6 +88,17 @@ impl Env {
     }
 }
 
+/// rviewer のパッケージのファミリ名の、発行元のハッシュより前の部分 (マニフェストの Identity の Name と `_`)。
+#[cfg(any(windows, test))]
+const OWN_FAMILY_PREFIX: &str = "cbtks.rviewer_";
+
+/// rviewer 自身のパッケージのファミリ名か。別のパッケージのアプリから起動されると、そのアプリの
+/// ファミリ名を引き継ぐことがある。そのときは使わない (設定が別のアプリの場所に入ってしまう)。
+#[cfg(any(windows, test))]
+fn is_own_family(name: &str) -> bool {
+    name.starts_with(OWN_FAMILY_PREFIX)
+}
+
 /// 実行中のプロセスのパッケージのファミリ名。プロセスの間は変わらないので、1 回だけ調べる。
 #[cfg(windows)]
 fn current_package_family() -> Option<String> {
@@ -123,7 +134,7 @@ fn query_package_family() -> Option<String> {
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16(&buf[..end])
         .ok()
-        .filter(|n| !n.is_empty())
+        .filter(|n| is_own_family(n))
 }
 
 /// `%LOCALAPPDATA%` (無ければ `~/AppData/Local`)。
@@ -469,6 +480,15 @@ mod tests {
         let env = plain.clone().with_package_family("");
         assert_eq!(env.package_family(), None);
         assert_eq!(dirs(WIN, &env), dirs(WIN, &plain));
+    }
+
+    // 別のパッケージから引き継いだファミリ名は使わない
+    #[test]
+    fn only_own_package_family_is_used() {
+        assert!(is_own_family(FAMILY));
+        assert!(!is_own_family("Microsoft.WindowsTerminal_8wekyb3d8bbwe"));
+        assert!(!is_own_family("cbtks.rviewerx_0123456789abc"));
+        assert!(!is_own_family(""));
     }
 
     // テストのプロセスはパッケージではない

@@ -76,8 +76,16 @@ try {
     Push-Location -LiteralPath $root
     $pushed = $true
 
-    # CARGO_TARGET_DIR があっても、このリポジトリの target に作る
-    Invoke-External cargo @('build', '--release', '-p', 'rviewer', '--target-dir', $target)
+    # CARGO_TARGET_DIR や cargo の既定のターゲットの設定があっても、必ずここに x64 の exe を作る
+    $triple = 'x86_64-pc-windows-msvc'
+    Invoke-External cargo @('build', '--release', '-p', 'rviewer', '--target', $triple, '--target-dir', $target)
+    $exe = Join-Path $target "$triple\release\rviewer.exe"
+    # 環境変数 RUSTFLAGS があると .cargo/config.toml の crt-static が効かない。
+    # VCRUNTIME140.dll の要る exe は、それが無い PC で起動できないので、包まない
+    $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($exe))
+    if ($text -match 'VCRUNTIME\d+') {
+        throw "rviewer.exe が $($Matches[0]).dll を必要としています。環境変数 RUSTFLAGS を外してください。"
+    }
     $version = "$(Get-CrateVersion $root).0"
 
     # レイアウトを作り直す
@@ -86,7 +94,7 @@ try {
     }
     $assets = Join-Path $layout 'Assets'
     New-Item -ItemType Directory -Force -Path $assets | Out-Null
-    Copy-Item -LiteralPath (Join-Path $target 'release\rviewer.exe') -Destination $layout
+    Copy-Item -LiteralPath $exe -Destination $layout
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $layout
     # app.ico はマニフェストから参照していない
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Assets') -File |
