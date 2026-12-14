@@ -27,7 +27,7 @@ function Invoke-External {
     }
 }
 
-# rviewer の版 (例: 0.1.0) を返す。
+# rviewer の版 (例: 1.0.0) を返す。
 # cargo の JSON は UTF-8 で、日本語の説明を含む。コンソールの文字コードで読むと壊れるので、
 # 文字コードを指定して受け取る。
 function Get-CrateVersion {

@@ -25,7 +25,7 @@
 
 - `crates/rviewer/build.rs`: `slint_build::compile_with_config` だけ。Windows のリソースは扱っていない。
 - `crates/rviewer/assets/icons/`: `rviewer-{16,32,48,64,128,256}.png` と `rviewer.svg`。`.ico` は無い。
-- 版は workspace の `0.1.0` (`Cargo.toml`)。MSIX の版は 4 つの数字で、Store に出すものは最後 (Revision) が `0` でなければならないので、`0.1.0.0` にする。
+- 版は workspace の `0.1.0` (`Cargo.toml`)。MSIX の版は 4 つの数字で、Store に出すものは最後 (Revision) が `0` でなければならない。最初の数字は `0` にできないので、S7 の後に `1.0.0` に上げ、`1.0.0.0` にした。
 - **保存の場所と MSIX の仮想化**: 設定は `%APPDATA%\rviewer`、キャッシュは `%LOCALAPPDATA%\rviewer\cache`、データは `%LOCALAPPDATA%\rviewer` (`crates/rviewer-core/src/osdep.rs:75-140`)。MSIX のアプリ (full trust のデスクトップ アプリ) が AppData に新しく書いたファイルは、パッケージ専用の場所 (`%LOCALAPPDATA%\Packages\<パッケージ ファミリ名>\LocalCache\...`) へ振り替えられ、**パッケージの外のプロセスからは元のパスでは見えない**。rviewer はキャッシュに取り寄せたファイルのパスを外部のアプリに渡す (`opener.rs:538-563` の Markdown の HTML、`backends.rs` のリモートのファイル → memo / メモ帳 / 関連付けアプリ / ブラウザ)。このままでは外部のアプリが開けない。対応は「方式」の C で決める。
 - 開発機 (Windows 11) の道具:
   - winapp CLI 0.8.0 (`winget` の `Microsoft.WinAppCli`) が入っている。今回使うコマンド:
@@ -204,7 +204,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   7. 引数 `-Run` を付けたときは、代わりに `winapp run target/msix/layout` でパッケージとして登録して起動する (手元の確認用)
 - 完了条件: `powershell -ExecutionPolicy Bypass -File packaging\msix\package.ps1` が終了コード 0 で終わり、`target\dist\rviewer_0.1.0.0_x64.msix` ができる。`target/` は `.gitignore` で無視されている
 
-### S8. パッケージとしての手動確認 (Windows 11)  [~] 実行中
+### S8. パッケージとしての手動確認 (Windows 11)  [x] 完了
 - 担当: メイン (利用者と一緒に)
 - 依存: S7
 - 作業: `package.ps1 -Run` で登録して、次を確かめ、結果を進捗ログに書く。パッケージ版は、C2 なら設定がパッケージの場所になるので、実際の `%APPDATA%\rviewer` には触れない (C1 なら触れるので、`RVIEWER_DIR` を付けて起動できるかを先に確かめ、できなければ利用者の了承を得る)。
@@ -226,13 +226,13 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - ⏸ 利用者確認: Linux の機械での実行を依頼する。できない場合は省略し、リスクとして PR に書く
 - 完了条件: 結果を進捗ログに書いた
 
-### S10. テスト全件と静的確認  [ ] 未着手
+### S10. テスト全件と静的確認  [x] 完了
 - 担当: メイン
 - 依存: S7
 - 作業: `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`
-- 完了条件: すべて通る。失敗があれば原因を特定し、該当ステップに戻る
+- 完了条件: fmt と clippy が通る。テストは、Windows で以前から失敗している 19 件 (`main` でも失敗する) のほかに失敗が無い。新しい失敗があれば原因を特定し、該当ステップに戻る
 
-### S11. レビュー  [ ] 未着手
+### S11. レビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S10
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
@@ -300,9 +300,13 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-14 S5: C2 を実装した。`Env::from_process()` が core と `errlog` の各所から呼ばれるので、ファミリ名は `main.rs` ではなく `osdep` の中で取る形にした (`crates/rviewer` は変えていない。`errlog` への記録も入れていない)。`osdep::` の 14 件は PASS。全件では 19 件が失敗するが、`main` でも同じテストが失敗する。キャッシュのパスが 60 文字ほど長くなるので、深い階層のファイルを S8 で確かめる。
 - 2026-12-14 S7: `package.ps1` で `target/dist/rviewer_0.1.0.0_x64.msix` (約 10 MB) ができた。登録を外すコマンドは `winapp unregister --manifest target\msix\Package.appxmanifest --output-appx-directory target\msix\AppX`。Microsoft の文書では Store に出す MSIX の版の最初の数字は 0 にできないので、0.1.0.0 のままでは提出できないおそれがある。版をどうするかを利用者に確認する。
 - 2026-12-14 S8 (途中): `package.ps1 -Run` で登録して起動できた (ファミリ名 `cbtks.rviewer_z197jy3cq298p`)。窓を閉じると、設定は `LocalCache\Roaming\rviewer\config.json` に書かれ、実際の `%APPDATA%\rviewer\config.json` は変わらなかった。スタート メニューの一覧にも載った。見た目と、外部のアプリで開く操作は利用者の確認待ち。
+- 2026-12-14 S8: 利用者の確認で 1〜6 はすべて OK (スタート メニューとタスク バーのアイコン、ピン留め、git のリソース、Markdown をブラウザで、テキストを memo / メモ帳で開く、深い階層のファイル、外観の追従)。SSH の接続先でも問題なし。`winapp unregister` でスタート メニューから消え、パッケージの設定とキャッシュも消えた。実際の `%APPDATA%\rviewer\config.json` は変わらなかった。8 (Windows App Certification Kit) は行っていない。
+- 2026-12-14 版を `1.0.0` に上げた (`Cargo.toml`、マニフェスト)。
+- 2026-12-14 S10: fmt と clippy は通った。テストの失敗は `main` と同じ 19 件だけ (rviewer 55 件、core 329 件が PASS)。
 
 ## 改訂履歴
 
 - 2026-12-14 初版 (Inno Setup のインストーラと zip)
 - 2026-12-14 第 2 版: 利用者の指示により、Microsoft Store での公開を前提に、winapp CLI で MSIX を作る計画に書き直した。Inno Setup / zip / GitHub の Release への添付は非スコープにした。AppData の仮想化への対応 (方式 C)、Partner Center の準備 (S2)、パッケージとしての確認 (S8)、Store への提出 (S14)、プライバシー ポリシーと掲載文 (S12) を足した。exe のリソースの埋め込みは、自分でビルドした exe のために残した (方式 B)。
 - 2026-12-14 第 2 版を利用者が承認した。方式の B〜E と未決事項の 1〜3 は、S2 で確認して決める。
+- 2026-12-14 利用者の決定: rviewer の版を 1.0.0 に上げる (Store の MSIX の版は最初の数字を 0 にできないため)。S10 の完了条件を「新しい失敗が無い」に変え、以前からの 19 件の失敗は別の issue にする (S15 で起票)。
