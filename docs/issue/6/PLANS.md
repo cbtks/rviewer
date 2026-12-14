@@ -37,6 +37,7 @@
     - `winapp store`: Microsoft Store Developer CLI (`msstore`) を呼ぶ。
     - winapp は匿名の利用データを送る。スクリプトでは `WINAPP_CLI_TELEMETRY_OPTOUT=1` を設定する。
   - Rust は `stable-x86_64-pc-windows-msvc`。`make` は無い。Windows SDK (10.0.26100.0) はある。mingw の `windres` は無い。
+- Partner Center の製品 ID (S2 で利用者から受け取った。パッケージに入る公開の値): `Package/Identity/Name` は `cbtks.rviewer`、`Package/Identity/Publisher` は `CN=CE95FEA2-A640-47C9-94B3-E9834CF9B6B8`、`Package/Properties/PublisherDisplayName` は `cbtks`。
 - CI は無い (#5)。関連 issue: #5 (CI)、#4 (Windows で窓が黒いまま固まる。別件)。
 
 ## プロジェクトの流儀
@@ -66,7 +67,7 @@
 
 ### B. exe へのリソースの埋め込み (アイコンとバージョン情報)
 
-推奨: 埋め込む (S2 で確認)。MSIX のアプリのスタート メニューとタスク バーはマニフェストの画像を使うので、Store 版には必須ではない。ただ、自分でビルドした exe (README の手順) のエクスプローラーでの見た目と、プロパティの「詳細」に効き、issue の作業の候補でもある。
+決定: 埋め込む (2026-12-14)。MSIX のアプリのスタート メニューとタスク バーはマニフェストの画像を使うので、Store 版には必須ではない。ただ、自分でビルドした exe (README の手順) のエクスプローラーでの見た目と、プロパティの「詳細」に効き、issue の作業の候補でもある。
 
 - `embed-resource` (build-dependency) で `.rc` をリンクする。MSVC は `rc.exe`、GNU (クロス) は `windres`。判定は `CARGO_CFG_TARGET_OS == "windows"`。
 - `.rc` は `build.rs` が `OUT_DIR` に作る (`ICON` と `VERSIONINFO`。版は `CARGO_PKG_VERSION`)。
@@ -74,7 +75,7 @@
 
 ### C. AppData の仮想化への対応
 
-決定: 未決 (S2 で利用者が決定)。
+決定: C2 (2026-12-14)。
 
 | 案 | 内容 | 利点 | 欠点 |
 |---|---|---|---|
@@ -86,11 +87,11 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 
 ### D. Store 以外の配布
 
-推奨: この issue では Store だけにする (S2 で確認)。GitHub の Release に .msix (署名が要る) や zip を置くことは、要望が出たら別 issue にする。
+決定: この issue では Store だけにする (2026-12-14)。GitHub の Release に .msix (署名が要る) や zip を置くことは、要望が出たら別 issue にする。
 
 ### E. コマンド ラインからの起動 (`rviewer -V` など)
 
-推奨: 見送る (S2 で確認)。MSIX のアプリは `PATH` に入らない。要るなら `winapp manifest add-alias` で実行エイリアス (`rviewer.exe`) を足せる。
+決定: 見送る (2026-12-14)。MSIX のアプリは `PATH` に入らない。要るなら `winapp manifest add-alias` で実行エイリアス (`rviewer.exe`) を足せる。
 
 ## スコープ
 
@@ -123,7 +124,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
   - `docs/issue/6/PLANS.md` をコミットする (`Windows の配布物 (MSIX) の計画を追加 (#6)`)
 - 完了条件: `git status` がクリーンで、`feature/issue6-windows-dist` にいる
 
-### S2. Partner Center の準備と方式の決定  [~] 実行中
+### S2. Partner Center の準備と方式の決定  [x] 完了
 - 担当: メイン
 - 依存: S1
 - 作業:
@@ -276,9 +277,9 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 
 ## リスクと未決事項
 
-1. **パッケージ版の設定の引き継ぎ** (C2 のとき): パッケージなしで使っていた `%APPDATA%\rviewer\config.json` を、パッケージ版は読まない。推奨は「引き継がない」(README に、手で写す方法を書く)。初回の起動で写す機能は、要望が出たら別 issue。S2 で確認する。
-2. **最初の公開の範囲**: 推奨は、最初の提出を「非公開の対象ユーザー」(Partner Center の private audience。指定したアカウントだけが入れられる) で出し、Store から入れて確かめてから一般に公開すること。S2 で確認する。
-3. **掲載の言語とカテゴリ**: 推奨は日本語と英語の掲載、カテゴリは「開発者ツール」。S2 で確認する。
+1. **パッケージ版の設定の引き継ぎ** (C2 のとき): パッケージなしで使っていた `%APPDATA%\rviewer\config.json` を、パッケージ版は読まない。決定: 引き継がない (2026-12-14。README に、手で写す方法を書く)。初回の起動で写す機能は、要望が出たら別 issue。
+2. **最初の公開の範囲**: 決定 (2026-12-14): 最初の提出を「非公開の対象ユーザー」(Partner Center の private audience。指定したアカウントだけが入れられる) で出し、Store から入れて確かめてから一般に公開する。
+3. **掲載の言語とカテゴリ**: 決定 (2026-12-14): 日本語と英語の掲載、カテゴリは「開発者ツール」。
 4. **Store の審査**: 外部のコマンド (git、ssh、memo) を起動すること、`runFullTrust` を使うことは、デスクトップ アプリでは通例で認められる。C1 の `unvirtualizedResources` は理由の説明が要り、却下されうる。不合格のときは S14 の手順で直す。
 5. **winapp CLI は 0.x (プレビュー)**: コマンドや引数が変わりうる。README に確かめた版 (0.8.0) を書き、`package.ps1` の外部コマンドの呼び方を 1 か所にまとめる。マニフェストの生成は最初の 1 回だけで、以後はコミットしたマニフェストを使うので、影響は `package` と `run` に限られる。
 6. **仮想化の挙動**: AppData への書き込みが振り替えられる範囲 (子のプロセスとして起動した git の書き込みを含む) と、C2 の場所が実際に振り替え先と一致するかは、S8 の 3〜5 で確かめる。食い違えば計画を改訂する。
@@ -289,6 +290,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 ## 進捗ログ
 
 - 2026-12-14 S1: `main` から `feature/issue6-windows-dist` を作り、計画をコミットした。
+- 2026-12-14 S2: 方式の B〜E と未決事項の 1〜3 は、すべて推奨どおりに決まった (C は C2)。製品 ID を受け取った。開発者モードはまだ有効でない (`AppModelUnlock` に値が無い)。S8 の前に利用者に依頼する。
 
 ## 改訂履歴
 
