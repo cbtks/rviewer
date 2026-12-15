@@ -315,6 +315,7 @@ C2 の作り: `osdep::Env` に「パッケージのファミリ名」を持た�
 - 2026-12-15 S12b: `package.ps1` が cargo-about 0.9.3 で一覧を作って .msix に入れるようにした。`cargo tree` と比べて、載っていない依存は、rviewer 自身、Slint (ひな形に直接書いた)、コンパイルのときだけ使うもの (rayon、snafu など) だけ。
 - 2026-12-15 S13: PR を作った: https://github.com/cbtks/rviewer/pull/7
 - 2026-12-15 S14 (途中): PR #7 がマージされた。`main` (bcf0ad0) で `rviewer_1.0.0.0_x64.msix` を作り (SHA-256 は 1f9ebc18 で始まる)、同じ中身をパッケージとして登録して起動できることを確かめた (確認の後に登録を外した)。プライバシー ポリシーなどの URL は開ける。Partner Center での提出は利用者が行う。この後の記録は `docs/issue6-store` ブランチに置く。
+- 2026-12-16 S14 (途中): 認定を通り、Store で公開された: https://apps.microsoft.com/detail/9N96Q387TCT6 。サインインなしでページを開け、winget の `msstore` からも見える。README の URL を足した。英語 (`hl=en-us`) のページの短い説明は日本語のまま。Store から入れての確認はまだ。
 
 ## 改訂履歴
 
