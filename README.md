@@ -76,10 +76,9 @@ rviewer [-h | --help] [-V | --version]
 
 Windows 11 (x64) で確かめています。
 
-#### Microsoft Store から入れる (準備中)
+#### Microsoft Store から入れる
 
-<!-- Store で公開したら、この段落を「[Microsoft Store](<Store の URL>) から入れられます。」に差し替え、見出しの「(準備中)」を消す -->
-Microsoft Store で公開する予定です (準備中。まだ入れられません)。それまでは、下の手順で自分でビルドしてください。
+[Microsoft Store](https://apps.microsoft.com/detail/9N96Q387TCT6) から入れられます。
 
 - スタート メニューから起動します。更新は Microsoft Store が行います。
 - git のリポジトリを見るときは、[Git for Windows](https://gitforwindows.org/) を別に入れてください。
