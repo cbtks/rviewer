@@ -41,7 +41,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - ダイアログは窓の中の膜で作る。開いている間は、下のツリーやメニューに入力を渡さない。入力欄は `if` の中で `take-focus` により初期フォーカスを取る。
 - ロジックは GUI に依存しない `rviewer-core` に置き、画面なしでテストする。`rviewer` は、状態を Slint に映して、入力を `rviewer-core` に渡す層にする。
 - OS ごとの値 (設定、キャッシュ、データの場所) は `rviewer-core::osdep` に集める。`Os` と `Env` を引数に取る形にして、どちらの OS の動きも Linux 上でテストする。
-- 動きの OS 差は作らない。両方の OS で同じにする。
+- 動きの OS 差は作らない。両方の OS で同じにする。例外: ウィンドウの位置の復元は Windows と X11 だけ (Wayland では、アプリが位置を取ることも決めることもできない。`docs/issue/19/PLANS.md`)。
 - Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (`ui/dialogs.slint`)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
 - ウィンドウの app_id は `io.github.cbtks.Rviewer`。`slint::set_xdg_app_id` で付け、`data/io.github.cbtks.Rviewer.desktop` の `StartupWMClass` と揃える。変えるときは両方を揃える。
 - MSIX のマニフェスト (`packaging/msix/Package.appxmanifest`) の `Identity` の `Name` と `Publisher`、`PublisherDisplayName` は、Partner Center の製品 ID と一致させ、変えない。`Application` の `Id` も、公開の後は変えない。`Name` を変えざるを得ないときは、`osdep` の `OWN_FAMILY_PREFIX` も揃える (揃えないと、パッケージ版の場所を使わなくなる)。
@@ -75,7 +75,8 @@ xviewer の「守ること」を Rust に置き換えたもの。
 |---|---|---|
 | `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く) と、一時ファイルでの置き換え `replace_file` (保存や取り寄せでは、`tempfile` の `persist` ではなくこれを使う。`persist` は、置き換え先をほかが開いていると Windows で失敗する)。`Os` / `Env`。Windows でパッケージ (MSIX) として動くときは、`Env::from_process()` がファミリ名を取り、3 つの場所を `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\{Roaming,Local}\rviewer` の下にする (AppData への書き込みの振り替え先と同じ。外部のアプリに実在のパスを渡すため)。自分のパッケージ (`cbtks.rviewer_`) のときだけ使う | あり (rmemo から写した) |
 | `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
-| `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ) | あり |
+| `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ。位置は rviewer で足した `window_position`) | あり |
+| `placement` | 終了時のウィンドウの位置とディスプレイの構成 (`WindowPosition`)、次の起動で戻してよいかの判定 `restore` (構成が違うか、上端が画面の外なら戻さない) | あり |
 | `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
 | `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ | あり |
 | `gitrepo` | URL の判定、`Repo` (ls-remote、bare の部分 clone、fetch、ls-tree、cat-file) | あり |
@@ -101,6 +102,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/keys.rs` | Slint のキーを `model::Key` に変える |
 | `src/clipboard.rs` | クリップボード (arboard) |
 | `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
+| `src/placement.rs` | ウィンドウの位置の取得と復元。`BackendSelector` で winit のハンドラを登録し、窓を作る直前の `resumed` で位置を渡す (作った後に動かすとちらつく)。登録は `MainWindow::new` より前。renderer の名前は指定しない (`SLINT_BACKEND` が効かなくなる)。最大化か最小化のまま終了したら、前の大きさと位置を残す |
 | `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`)、画面が消灯から点灯に変わったときの描き直し (`watch_display`。消灯中に OpenGL で描いたものは画面に出ないため。`request_redraw` は前の要求が残っていると何もしないので `InvalidateRect` を使う) |
 | `src/render_watch.rs` | 起動の監視と描画の記録 (`docs/issue/4/PLANS.md`)。窓を出して 10 秒の時点で、最初の 1 枚が描かれていないか UI スレッドが応答しないときだけ、`error.log` に 1 回書く。最小化と消灯では書かない。`RVIEWER_DEBUG=1` のときは描画の方式と最初の 1 枚も書く。描いたものが画面に出たかは分からない |
 | `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |

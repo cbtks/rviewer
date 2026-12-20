@@ -134,7 +134,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
   - テスト (`model`): `Quit` で位置が保存される、`None` なら前の値が残る
 - 完了条件: `cargo test --workspace placement`、`cargo test --workspace config::`、`cargo test --workspace model::` が PASS
 
-### S3. 窓からの取得と復元 (rviewer)  [~] 実行中
+### S3. 窓からの取得と復元 (rviewer)  [x] 完了
 - 担当: general-purpose
 - 依存: S2
 - 対象: `crates/rviewer/src/placement.rs` (新規)、`main.rs`、`shell.rs`、`tests.rs`
@@ -147,7 +147,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
   - テスト: 終了で位置と構成が保存される、位置が取れないとき (Wayland と同じ) は前の値が残る、最大化と最小化では大きさも位置も前の値が残る
 - 完了条件: `cargo test --workspace` と clippy が通る。一時フォルダの `RVIEWER_DIR` で起動し、動かして閉じ、もう一度起動すると同じ位置に出る
 
-### S4. ドキュメント  [ ] 未着手
+### S4. ドキュメント  [x] 完了
 - 担当: メイン
 - 依存: S3
 - 対象: `README.md`、`CLAUDE.md`、`PRIVACY.md`
@@ -157,7 +157,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
   - `PRIVACY.md`: `config.json` の行に、ウィンドウの位置とディスプレイの大きさと並びを足す (日本語と英語、更新日)
 - 完了条件: 「位置は保存しない」という古い記述が残っていない (`docs/issue/1/` の記録はそのまま残す)
 
-### S5. テスト全件とレビュー、Windows の実機  [ ] 未着手
+### S5. テスト全件とレビュー、Windows の実機  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S4
 - 作業:
@@ -212,6 +212,8 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
 
 - 2026-12-21 S1: 最新の `main` (`8345bcc`) から `feature/issue19-window-position` を作った。
 - 2026-12-21 S2: 完了。`placement` 9 件などのテストが PASS。判定は、破棄した理由 (構成が違う、画面の外) が分かるよう `Result` を返す。一覧が空の `WindowPosition` は保存すると読めなくなるので、S3 では一覧が空なら `None` を渡す。
+- 2026-12-21 S3: 完了。debug ビルドで、動かして閉じた窓が次の起動で同じ位置と大きさに出た (333,177 960x640)。Wayland は winit の `is_wayland()` で分かるので、位置を渡さず、記録にもそう書く。Linux でのコンパイルは CI で確かめる。`SLINT_SCALE_FACTOR` を設定すると、画面の外かの判定に使う幅が実際とずれるが、Slint の開発用の環境変数なので対応しない。
+- 2026-12-21 S4: 完了。README、CLAUDE.md、PRIVACY.md を直した。
 
 ## 改訂履歴
 
