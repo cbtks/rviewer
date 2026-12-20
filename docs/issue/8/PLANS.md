@@ -200,7 +200,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
 - 2026-12-20 S6: `/code-review` (high) の指摘は 0 件。コードは変えていない。
 - 2026-12-20 S7: `CLAUDE.md` の「19 件が失敗する」を、全件が通ることに変えた。
 - 2026-12-20 S8: 利用者の承認を得て push し、PR を作成した: https://github.com/cbtks/rviewer/pull/11 。Ubuntu での `make test` と `make lint` は、利用者の結果待ち。
-- 2026-12-20 S8: 利用者が Ubuntu で実行した結果、`make test` は全件 PASS (rviewer-core 377 件、rviewer 58 件)。`make lint` は fmt が通り、clippy の結果は受け取った記録に無いので確認中。
+- 2026-12-20 S8: 利用者が Ubuntu で実行した結果、`make test` は全件 PASS (rviewer-core 377 件、rviewer 58 件)。`make lint` (fmt と clippy) も通った。
 
 ## 改訂履歴
 
