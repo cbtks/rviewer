@@ -82,7 +82,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - `docs/issue/12/PLANS.md` をコミットする (`issue #12 の計画を追加 (#12)`)
 - 完了条件: `git status` がクリーンで、作業ブランチ上にいる
 
-### S2. 失敗するテストの追加  [ ] 未着手
+### S2. 失敗するテストの追加  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/config.rs` のテスト
@@ -91,7 +91,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - `save_failure_leaves_no_temp`: `config.json` の場所に空でないフォルダを置くと `save` がエラーになり、`.config-*.json` が残らないこと
 - 完了条件: Windows で `save_while_reader_has_file_open` だけが os error 5 で失敗し、`config::` のほかのテストは PASS (修正の前に不具合を捉えていることの確認。ここではコミットしない)
 
-### S3. 修正  [ ] 未着手
+### S3. 修正  [x] 完了
 - 担当: general-purpose (S2 と同じサブエージェントでよい)
 - 依存: S2
 - 対象: `osdep.rs`、`config.rs`、`backends.rs` (いずれも `crates/rviewer-core/src/`)
@@ -103,7 +103,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - `osdep.rs` にテスト `replace_file_keeps_dest_on_failure` を足す。置き換え先が空でないフォルダのときにエラーになり、フォルダの中身がそのままで、一時ファイルが消えること
 - 完了条件: `config::`、`osdep::`、`backends::` のテストが全件 PASS。`grep -rn "\.persist(" crates` が 0 件
 
-### S4. テスト全件と静的確認  [ ] 未着手
+### S4. テスト全件と静的確認  [x] 完了
 - 担当: メイン
 - 依存: S3
 - 作業:
@@ -112,7 +112,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - 修正とテストをコミットする
 - 完了条件: すべて通り、失敗が 0 件。失敗があれば原因を特定し、S3 に戻る
 
-### S5. レビュー  [ ] 未着手
+### S5. レビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S4
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
@@ -157,6 +157,9 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
 <!-- plans-exec が追記する。YYYY-MM-DD S<番号>: <結果・判明したこと> -->
 
 - 2026-12-20 S1: `main` (`f5eae76`) から作業ブランチを作り、計画をコミットした。
+- 2026-12-20 S2: テスト 2 件を足した。修正の前は `save_while_reader_has_file_open` だけが os error 5 で失敗し、不具合を捉えていることを確かめた。
+- 2026-12-20 S3: `osdep::replace_file` を作り、`Config::save` と `backends::persist_to` から呼ぶ形にした。`.persist(` は 0 件になった。
+- 2026-12-20 S4: fmt と clippy が通り、Windows で全件 PASS (rviewer-core 354 件、rviewer 57 件。`snapshots` は ignored)。
 
 ## 改訂履歴
 

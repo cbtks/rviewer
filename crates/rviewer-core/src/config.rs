@@ -379,9 +379,8 @@ impl Config {
             .tempfile_in(dir)?;
         tmp.write_all(self.to_json().as_bytes())?;
         tmp.flush()?;
-        // 失敗したときは TempFile の drop で一時ファイルが消える
-        tmp.persist(&self.path).map_err(|e| e.error)?;
-        Ok(())
+        // 一時ファイルは、ここまでの失敗では NamedTempFile の drop で、置き換えの失敗では replace_file が消す
+        osdep::replace_file(tmp, &self.path)
     }
 
     // ---- リソース操作 ----
@@ -714,6 +713,39 @@ mod tests {
         assert_eq!(v["appearance"], "system");
         assert_eq!(v["sash"], 0);
         // 一時ファイルが残らない
+        let names: Vec<_> = fs::read_dir(&iso.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["config.json"]);
+    }
+
+    // Windows では、置き換え先をほかが開いていると `persist` での置き換えは失敗する
+    #[test]
+    fn save_while_reader_has_file_open() {
+        let iso = isolated();
+        let mut cfg = Config::at(LIN, &iso.env);
+        cfg.save().unwrap();
+        let reader = fs::File::open(&cfg.path).unwrap();
+        cfg.show_hidden = true;
+        cfg.save().unwrap();
+        drop(reader);
+        assert!(Config::at(LIN, &iso.env).load().show_hidden);
+        let names: Vec<_> = fs::read_dir(&iso.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["config.json"]);
+    }
+
+    #[test]
+    fn save_failure_leaves_no_temp() {
+        let iso = isolated();
+        let cfg = Config::at(LIN, &iso.env);
+        // 置き換え先が空でないフォルダなら、どの OS でも置き換えは失敗する
+        fs::create_dir_all(&cfg.path).unwrap();
+        fs::write(cfg.path.join("x"), "x").unwrap();
+        assert!(cfg.save().is_err());
         let names: Vec<_> = fs::read_dir(&iso.dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())

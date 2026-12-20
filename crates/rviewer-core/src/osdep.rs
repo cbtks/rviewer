@@ -4,6 +4,7 @@
 // 名前と環境変数を RVIEWER に変え、二重起動用の runtime_dir を削った。
 // 設定の場所は Linux では `~/.config/rviewer` (xviewer と同じ作り)。
 // Windows のパッケージ (MSIX) として動いているときの場所 (`package_family`) を足した。
+// 一時ファイルでの置き換え (`replace_file`) を足した。
 
 //! OS ごとの違い (設定・キャッシュ・データの場所、URL を開く)。
 //!
@@ -11,8 +12,9 @@
 //! 実環境を使う薄い関数は `*_here` / `Env::from_process` / `Os::current`。
 
 use std::collections::HashMap;
+use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// OS の種類。Windows 以外は Linux と同じ扱い (XDG の規約)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,6 +279,20 @@ pub fn cache_dir_here() -> PathBuf {
     cache_dir(Os::current(), &Env::from_process())
 }
 
+/// 書き終えた一時ファイルを `dest` に置き換える (両方の OS で同じ動き)。失敗したら一時ファイルは消え、
+/// `dest` は元のまま。一時ファイルは `dest` と同じフォルダに作っておく。
+pub fn replace_file(tmp: tempfile::NamedTempFile, dest: &Path) -> io::Result<()> {
+    // `persist` は使わない。Windows では、置き換え先をほかが開いていると (同じファイルへの置き換えが
+    // 重なったときも) アクセス拒否になる。`fs::rename` は、開いている側が削除の共有を許していれば通る。
+    // Windows で付く「一時ファイル」の属性は `keep` で外れるので、必ず置き換えの前に行う。
+    let path = tmp.into_temp_path().keep().map_err(|e| e.error)?;
+    if let Err(e) = fs::rename(&path, dest) {
+        let _ = fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// 既定のブラウザで `url` を開く (両方の OS で同じ動き)。
 /// Linux は `xdg-open`、Windows は ShellExecute 相当 (`opener` クレート)。
 /// 起動だけして待たない。単体テストはしない (環境のブラウザを起動してしまうため)。
@@ -293,7 +309,6 @@ pub fn open_path(path: &std::path::Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     const WIN: Os = Os::Windows;
     const LIN: Os = Os::Linux;
@@ -489,6 +504,23 @@ mod tests {
         assert!(!is_own_family("Microsoft.WindowsTerminal_8wekyb3d8bbwe"));
         assert!(!is_own_family("cbtks.rviewerx_0123456789abc"));
         assert!(!is_own_family(""));
+    }
+
+    #[test]
+    fn replace_file_keeps_dest_on_failure() {
+        let t = tempfile::tempdir().unwrap();
+        // 空でないフォルダには置き換えられない
+        let dest = t.path().join("d");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("keep.txt"), "x").unwrap();
+        let tmp = tempfile::NamedTempFile::new_in(t.path()).unwrap();
+        assert!(replace_file(tmp, &dest).is_err());
+        assert_eq!(fs::read(dest.join("keep.txt")).unwrap(), b"x");
+        let left: Vec<_> = fs::read_dir(t.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["d"]);
     }
 
     // テストのプロセスはパッケージではない
