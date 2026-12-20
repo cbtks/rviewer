@@ -219,7 +219,7 @@ impl T {
                 probe_runner: Box::new(move |f| probes_for_deps.borrow_mut().push_back(f)),
                 clock: Box::new(move || clock_for_deps.get()),
                 picker: picker.clone(),
-                os: Os::Linux,
+                os: Os::current(),
                 env: Env::new(&home_for_deps),
             },
         );
