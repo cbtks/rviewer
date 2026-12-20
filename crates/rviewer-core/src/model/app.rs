@@ -34,6 +34,7 @@ use crate::appearance::normalize_appearance;
 use crate::backends::View;
 use crate::config::{Config, Resource, ResourceType, normalize_markdown_html};
 use crate::opener::OpenOptions;
+use crate::placement::WindowPosition;
 use crate::proc::{Failure, Interaction};
 
 use super::files::{self, FileId, FileTree, dir_iid, parent_dir};
@@ -215,10 +216,12 @@ pub enum Input {
     MemoCommand(String),
     /// PageUp / PageDown で動く行数 (見えている行数)。
     PageSize(usize),
-    /// 終了する。`geometry` は `WxH` (空なら保存しない)、`sash` は分割の位置 (負なら保存しない)。
+    /// 終了する。`geometry` は `WxH` (空なら保存しない)、`sash` は分割の位置 (負なら保存しない)、
+    /// `position` は窓の位置 (`None` なら前に保存した値を残す)。
     Quit {
         geometry: String,
         sash: i64,
+        position: Option<WindowPosition>,
     },
 }
 
@@ -458,7 +461,11 @@ impl App {
                 }
             }
             Input::PageSize(n) => self.page = n.max(1),
-            Input::Quit { geometry, sash } => self.quit(geometry, sash),
+            Input::Quit {
+                geometry,
+                sash,
+                position,
+            } => self.quit(geometry, sash, position),
         }
         self.finish()
     }
@@ -538,12 +545,15 @@ impl App {
         }
     }
 
-    fn quit(&mut self, geometry: String, sash: i64) {
+    fn quit(&mut self, geometry: String, sash: i64, position: Option<WindowPosition>) {
         if !geometry.is_empty() {
             self.cfg.geometry = crate::config::normalize_geometry(&geometry);
         }
         if sash >= 0 {
             self.cfg.sash = sash;
+        }
+        if position.is_some() {
+            self.cfg.window_position = position;
         }
         self.save_now();
         self.backend.close_all();

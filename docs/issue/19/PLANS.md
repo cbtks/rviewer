@@ -95,7 +95,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
 次をすべて満たすときだけ、保存した位置を返す。
 
 1. 今のディスプレイの一覧が空でなく、保存したものと同じ (順序は問わない)
-2. 窓の上端の帯 (幅は窓の幅、高さ 32 px) が、どれか 1 つのディスプレイと、幅 100 px 以上、高さ 16 px 以上重なる。つかんで動かせる部分が見えていることを確かめるため
+2. 窓の上端の帯 (幅は窓の幅、高さ 32 px) が、どれか 1 つのディスプレイと、幅 100 px 以上、高さ 16 px 以上重なる。つかんで動かせる部分が見えていることを確かめるため。窓の幅は、保存した論理 px に、今のディスプレイの拡大率のうち最も小さいものを掛けて物理 px にする (窓を作る前なので、どのディスプレイの拡大率になるかが決まらない。幅を小さめに見て、迷う位置では戻さない側に倒す)
 
 ## スコープ
 
@@ -121,7 +121,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
 - 作業: `main` を最新にして `feature/issue19-window-position` を作り、この計画をコミットする
 - 完了条件: `git status` がクリーンで、作業ブランチ上にいる
 
-### S2. 保存の形と判定 (rviewer-core)  [~] 実行中
+### S2. 保存の形と判定 (rviewer-core)  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/placement.rs` (新規)、`lib.rs`、`config.rs`、`model/app.rs`、`model/tests.rs`
@@ -134,7 +134,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
   - テスト (`model`): `Quit` で位置が保存される、`None` なら前の値が残る
 - 完了条件: `cargo test --workspace placement`、`cargo test --workspace config::`、`cargo test --workspace model::` が PASS
 
-### S3. 窓からの取得と復元 (rviewer)  [ ] 未着手
+### S3. 窓からの取得と復元 (rviewer)  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
 - 対象: `crates/rviewer/src/placement.rs` (新規)、`main.rs`、`shell.rs`、`tests.rs`
@@ -211,6 +211,7 @@ A では、`BackendSelector` の `select` が失敗したら (使えない `SLIN
 ## 進捗ログ
 
 - 2026-12-21 S1: 最新の `main` (`8345bcc`) から `feature/issue19-window-position` を作った。
+- 2026-12-21 S2: 完了。`placement` 9 件などのテストが PASS。判定は、破棄した理由 (構成が違う、画面の外) が分かるよう `Result` を返す。一覧が空の `WindowPosition` は保存すると読めなくなるので、S3 では一覧が空なら `None` を渡す。
 
 ## 改訂履歴
 

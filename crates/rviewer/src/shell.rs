@@ -728,6 +728,7 @@ impl Shell {
         self.dispatch(Input::Quit {
             geometry: format_geometry(size.width, size.height),
             sash: ui.get_split_pos().round() as i64,
+            position: None,
         });
     }
 

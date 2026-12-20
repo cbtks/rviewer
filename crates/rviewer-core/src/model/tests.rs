@@ -14,6 +14,7 @@ use crate::backends::{Entry, View};
 use crate::config::{Config, Resource, ResourceType};
 use crate::opener::{Launcher, OpenOptions, OpenedWith};
 use crate::osdep::{Env, Os};
+use crate::placement::{Display, WindowPosition};
 use crate::proc::{BackendError, Failure, Interaction};
 
 use super::app::*;
@@ -505,6 +506,7 @@ fn browse_local_and_restore() {
     h.input(Input::Quit {
         geometry: "800x600".into(),
         sash: 250,
+        position: None,
     });
     let saved = h.reload_config();
     assert_eq!(saved.locations[&res.id].path, "a");
@@ -547,6 +549,7 @@ fn git_branches_then_tree() {
     h.input(Input::Quit {
         geometry: String::new(),
         sash: -1,
+        position: None,
     });
     let cfg2 = h.reload_config();
     let backend = TestBackend::new(&h.env);
@@ -1581,11 +1584,32 @@ fn quit_keys_and_menu() {
     let u = h.input(Input::Quit {
         geometry: "1000x650+10+10".into(),
         sash: 300,
+        position: None,
     });
     assert!(u.exit && u.saved);
     let c = h.reload_config();
     assert_eq!((c.geometry.as_str(), c.sash), ("1000x650", 300));
     assert_eq!(h.backend.log(), ["close_all"]);
+}
+
+#[test]
+fn quit_saves_window_position_or_keeps_previous() {
+    let mut h = H::new(vec![]);
+    let display = Display {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let pos = WindowPosition::new(120, 80, vec![display]);
+    for position in [Some(pos.clone()), None] {
+        h.input(Input::Quit {
+            geometry: String::new(),
+            sash: -1,
+            position,
+        });
+        assert_eq!(h.reload_config().window_position.as_ref(), Some(&pos));
+    }
 }
 
 // ---------------------------------------------------------------- リソースの追加・編集・削除・並べ替え

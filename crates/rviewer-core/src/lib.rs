@@ -7,6 +7,7 @@ pub mod gitrepo;
 pub mod model;
 pub mod opener;
 pub mod osdep;
+pub mod placement;
 pub mod preview;
 pub mod proc;
 pub mod remote;
