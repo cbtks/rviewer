@@ -2,7 +2,7 @@
 
 [English](#privacy-policy-of-rviewer)
 
-最終更新: 2026-12-15
+最終更新: 2026-12-20
 
 rviewer は、ローカルのフォルダ、SSH の接続先、git リポジトリのファイルを見るためのアプリです。このポリシーは、Windows 版 (Microsoft Store 版を含む) と Ubuntu 版に当てはまります。
 
@@ -52,7 +52,7 @@ Markdown のファイルは、手元で HTML に変換して、既定のブラ�
 | `config.json` | 登録した内容、最後に見ていたフォルダとブランチ、表示の設定 |
 | `known_hosts` | 利用者が確認して登録した SSH の接続先の、ホスト名とホスト鍵 |
 | キャッシュ | git リポジトリの clone (URL を含みます)、SSH と git から取り寄せたファイルの写し、Markdown から作った HTML (ローカルの文書の内容も含みます) |
-| `error.log` | 起動の失敗、プログラムの異常 (パニック)、一部の表示のエラーの記録。ファイルのパス (Windows のユーザー名を含むことがあります) や接続先の名前が入ることがあります。環境変数 `RVIEWER_DEBUG=1` のときは、起動の段階や操作の種類なども書きます。入力した文字やパスワードを書く処理はありません。200 KB を超えると縮めます |
+| `error.log` | 起動の失敗、プログラムの異常 (パニック)、一部の表示のエラーの記録。ファイルのパス (Windows のユーザー名を含むことがあります) や接続先の名前が入ることがあります。環境変数 `RVIEWER_DEBUG=1` のときは、起動の段階、操作の種類、GPU の名前とドライバーの版なども書きます。入力した文字やパスワードを書く処理はありません。200 KB を超えると縮めます |
 
 git の URL にパスワードやトークンを書くと、`config.json` とキャッシュにそのまま残ります。URL には書かず、git の credential helper を使ってください。
 
@@ -80,7 +80,7 @@ Microsoft Store からの入手と更新、Windows の診断データは、[Micr
 
 [日本語](#rviewer-のプライバシー-ポリシー)
 
-Last updated: 2026-12-15
+Last updated: 2026-12-20
 
 rviewer is an app for viewing files in local folders, on SSH hosts, and in git repositories. This policy applies to the Windows version (including the Microsoft Store version) and the Ubuntu version.
 
@@ -130,7 +130,7 @@ The following are stored only on your computer. They are not encrypted.
 | `config.json` | What you registered, the last folder and branch you viewed, and display settings |
 | `known_hosts` | Host names and host keys of the SSH hosts that you confirmed |
 | Cache | Clones of git repositories (including their URLs), copies of files fetched over SSH and git, and HTML made from Markdown (including the contents of local documents) |
-| `error.log` | Records of startup failures, program faults (panics), and some display errors. It may contain file paths (which may include your Windows user name) and host names. When the environment variable `RVIEWER_DEBUG=1` is set, startup stages and the kinds of operations are also written. rviewer has no code that writes the text or passwords you type. The file is shortened when it exceeds 200 KB |
+| `error.log` | Records of startup failures, program faults (panics), and some display errors. It may contain file paths (which may include your Windows user name) and host names. When the environment variable `RVIEWER_DEBUG=1` is set, startup stages, the kinds of operations, and the GPU name and driver version are also written. rviewer has no code that writes the text or passwords you type. The file is shortened when it exceeds 200 KB |
 
 If you put a password or token in a git URL, it remains as is in `config.json` and in the cache. Use a git credential helper instead.
 
