@@ -262,6 +262,7 @@ Copy-Item "$env:APPDATA\rviewer\config.json" $dst
 | `RVIEWER_DIR` | 設定がこの直下、キャッシュが `$RVIEWER_DIR/cache`、データが `$RVIEWER_DIR/data` になります (テストや、実際の設定に触れずに試すとき用) |
 | `RVIEWER_SSH` | `openssh` にすると、SSH を `ssh` コマンド版にします |
 | `RVIEWER_DEBUG` | `1` にすると、起動の段階などの詳しい記録も `error.log` に書きます |
+| `SLINT_BACKEND` | `winit-software` にすると、OpenGL を使わずに描きます (窓の中が黒い、白いとき用。画面の部品 Slint の環境変数なので、Slint を使うほかのアプリにも効きます) |
 
 ### 設定ファイル (`config.json`)
 
@@ -284,7 +285,27 @@ Copy-Item "$env:APPDATA\rviewer\config.json" $dst
 ### エラー ログ
 
 エラーとパニックは、標準エラー出力 (あれば) と、データの場所の `error.log` (Ubuntu は `~/.local/share/rviewer/error.log`、Windows は `%LOCALAPPDATA%\rviewer\error.log`、Store 版は「Microsoft Store 版の場所」の表) に追記します。Windows の GUI には標準エラー出力が無いので、不具合の調査はこのファイルを見ます。200 KB を超えると、後ろの 100 KB だけ残して縮めます。
-`RVIEWER_DEBUG=1` で起動すると、起動の段階、操作、仕事、外観の判定なども書きます。`rviewer -h` で、実際のパスを確かめられます (Store 版では使えません)。
+`RVIEWER_DEBUG=1` で起動すると、起動の段階、操作、仕事、外観の判定、描画の方式 (GPU の名前とドライバーの版) なども書きます。`rviewer -h` で、実際のパスを確かめられます (Store 版では使えません)。
+
+### 窓の中が黒い、白いとき
+
+Windows で、画面が消えている間に起動すると、画面が点いた後も窓の中が白いままになることがありました。今は、画面が点いたときに描き直します。それでも窓の中が黒い、または白いままのときは、次を試してください。
+
+1. 窓の大きさを変えるか、最小化して戻します。描き直すと直ることがあります。
+2. 直らなければ rviewer を閉じて、OpenGL を使わない描画で起動します。PowerShell では次のようにします (その PowerShell から起動したものだけに効きます)。
+
+   ```powershell
+   $env:SLINT_BACKEND = "winit-software"
+   .\rviewer.exe
+   ```
+
+   Store 版は、Windows の「環境変数を編集」でユーザー環境変数 `SLINT_BACKEND` に `winit-software` を設定し、サインインし直してから起動します。元に戻すときは、この変数を消します。
+
+不具合として知らせるときは、次のことも書いてもらえると、原因を絞れます。
+
+- メニュー バーのメニューが開くか、窓の見出しに「(応答なし)」と出るか
+- 画面が消えた後やロックの解除の後に起きたか、OpenGL を使わない描画で直るか
+- `error.log` の中身。起動から 10 秒ほどたっても描かれないか、応答しないときは、「起動の監視」で始まる行が残ります。何も残らないこともあります。ファイルのパスや接続先の名前が入ることがあるので、送る前に確かめてください
 
 ## Markdown の HTML の扱い
 

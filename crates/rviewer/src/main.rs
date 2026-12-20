@@ -7,6 +7,7 @@ mod dialogs;
 mod errlog;
 mod keys;
 mod menu;
+mod render_watch;
 mod session;
 mod shell;
 mod theme;
@@ -89,6 +90,9 @@ fn run() -> Result<(), slint::PlatformError> {
     errlog::debug(|| "Shell::install の後".into());
     // CapsLock を Ctrl にする設定でも Ctrl として扱う (U10)
     winit_hook::install(&ui);
+    // 画面が点いたときの描き直しと、起動の監視 (#4)。どちらも、この関数を抜けるまで持つ。
+    let _display = winos::watch_display(&ui);
+    let watch = render_watch::install(&ui);
     errlog::debug(|| "show の前".into());
     ui.show()?;
     errlog::debug(|| "show の後".into());
@@ -129,6 +133,7 @@ fn run() -> Result<(), slint::PlatformError> {
     }
     errlog::debug(|| "run_event_loop の前".into());
     slint::run_event_loop()?;
+    drop(watch);
     errlog::debug(|| "run_event_loop の後".into());
     drop(handle);
     Ok(())

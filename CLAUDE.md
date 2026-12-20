@@ -30,7 +30,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。X11 (`env -u WAYLAND_DISPLAY`) で起動すれば、`xprop` で WM_CLASS を見たり、窓に `WM_DELETE_WINDOW` を送って終了時の保存を確かめたりできる。
 - SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は `remote::testkit` (rmemo から写した、同じプロセスで動くループバックの SSH / SFTP サーバー。feature `testkit`) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
-- 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_DEBUG=1` (詳しい記録を `error.log` に書く。場所は Linux が `~/.local/share/rviewer/error.log`、Windows が `%LOCALAPPDATA%\rviewer\error.log`。`RVIEWER_DIR` があればその下の `data`)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)。
+- 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_DEBUG=1` (詳しい記録を `error.log` に書く。場所は Linux が `~/.local/share/rviewer/error.log`、Windows が `%LOCALAPPDATA%\rviewer\error.log`。`RVIEWER_DIR` があればその下の `data`)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)、`SLINT_BACKEND=winit-software` (Slint の環境変数。OpenGL を使わずに描く。窓の中が黒い、白いときの回避策)。
 
 ## 流儀
 
@@ -101,7 +101,8 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/keys.rs` | Slint のキーを `model::Key` に変える |
 | `src/clipboard.rs` | クリップボード (arboard) |
 | `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
-| `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`) |
+| `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`)、画面が消灯から点灯に変わったときの描き直し (`watch_display`。消灯中に OpenGL で描いたものは画面に出ないため。`request_redraw` は前の要求が残っていると何もしないので `InvalidateRect` を使う) |
+| `src/render_watch.rs` | 起動の監視と描画の記録 (`docs/issue/4/PLANS.md`)。窓を出して 10 秒の時点で、最初の 1 枚が描かれていないか UI スレッドが応答しないときだけ、`error.log` に 1 回書く。最小化と消灯では書かない。`RVIEWER_DEBUG=1` のときは描画の方式と最初の 1 枚も書く。描いたものが画面に出たかは分からない |
 | `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |
 | `src/winit_hook.rs` | winit のイベントを Slint より先に見る。`ModifiersChanged` で xkb の Control の状態 (CapsLock を Ctrl にする `caps:ctrl_modifier` を含む) を、Slint に Control の押下として教える |
 | `src/cli.rs` | コマンド ライン (`-h` / `--help`、`-V` / `--version`。xviewer と同じく先頭の引数だけを見る) |
@@ -139,7 +140,7 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `Makefile` | `Makefile` | 名前の置き換え。`build` / `check-windows` とアイコンの導入を足した |
 | `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。パッケージ (MSIX) のときの場所を足した。`runtime_dir` を削った。`Env::get` を公開した。一時ファイルでの置き換え `replace_file` を足した |
 | `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 起動を rviewer の流れに書き直した。`build.rs` はデバッグ情報と、Windows の exe のリソースを足した |
-| `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` を足した。記録は `errlog` へ |
+| `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` と `watch_display` を足した。記録は `errlog` へ |
 | `crates/rviewer/src/errlog.rs` | `crates/rmemo/src/errlog.rs` | 環境変数を `RVIEWER_DEBUG`、場所を `osdep::data_dir` にした。キーの記録を起動の段階などの `debug` に置き換えた。パニックのフックは元のフックも呼ぶ。時刻にミリ秒を付けた |
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
 | `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス) |
