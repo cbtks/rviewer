@@ -213,7 +213,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
   - 開発機で fmt、clippy、`cargo test --workspace`、`cargo build --release` を実行し、コミットする
 - 完了条件: 開発機で 4 つのコマンドがすべて通る。ワークフロー自体は push しないと動かせないので、S5 で確かめる
 
-### S4. レビューとドキュメント  [~] 実行中
+### S4. レビューとドキュメント  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S3
 - 作業:
@@ -222,7 +222,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
   - `CLAUDE.md`: 「コマンド」に、CI が PR と `main` で確かめること (内容と OS) と、`RUSTFLAGS` を設定しないことを書く。「rmemo からコピーしたコード」の `remote/` の行に、`09d022bc58` の修正を取り込んだことを書く
 - 完了条件: 未対応の指摘が無く、記述が `ci.yml` と一致している
 
-### S5. PR の作成と CI の確認  [ ] 未着手
+### S5. PR の作成と CI の確認  [~] 実行中
 - 担当: メイン
 - 依存: S4
 - 作業:
@@ -263,6 +263,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
 - 2026-12-20 S1: `main` (`f6555b4`) から作業ブランチを作り、計画をコミットした。
 - 2026-12-20 S2: rmemo の `09d022bc58` の修正を取り込んだ。2 件とも 20 回の繰り返しで PASS、`remote::` の 91 件も PASS。元の失敗は再現させていない (ポートの取り合いは偶然に左右されるため)。
 - 2026-12-20 S3: `.gitattributes` と `ci.yml` を作った。`.gitattributes` でほかのファイルに差分は出ない。開発機で fmt、clippy、全件のテスト、リリース ビルドが通った。
+- 2026-12-20 S4: `/code-review` (high) の指摘は 0 件。README に CI のバッジ、`CLAUDE.md` に CI の説明と、取り込んだ rmemo のコミットを書いた。
 
 ## 改訂履歴
 
