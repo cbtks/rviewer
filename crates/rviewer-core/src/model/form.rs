@@ -273,19 +273,19 @@ mod tests {
         let e = env(&home);
         let mut f = form(ResourceType::Local);
         f.path = home.join("docs").to_string_lossy().into_owned();
-        let Check::Ok(r) = check(&f, None, Os::Linux, &e) else {
+        let Check::Ok(r) = check(&f, None, Os::current(), &e) else {
             panic!()
         };
         assert_eq!(r.name, "docs");
         // `~` はホームに展開して調べる (登録するのは書いたまま)
         f.path = "~/docs".into();
-        let Check::Ok(r) = check(&f, None, Os::Linux, &e) else {
+        let Check::Ok(r) = check(&f, None, Os::current(), &e) else {
             panic!()
         };
         assert_eq!((r.name.as_str(), r.path.as_str()), ("docs", "~/docs"));
         // フォルダが無ければ確認 (表示名は決めてある)
         f.path = "~/nothing".into();
-        let Check::ConfirmMissing { resource, message } = check(&f, None, Os::Linux, &e) else {
+        let Check::ConfirmMissing { resource, message } = check(&f, None, Os::current(), &e) else {
             panic!()
         };
         assert_eq!(resource.name, "nothing");
@@ -297,7 +297,7 @@ mod tests {
         std::fs::write(home.join("file"), "x").unwrap();
         f.path = "~/file".into();
         assert!(matches!(
-            check(&f, None, Os::Linux, &e),
+            check(&f, None, Os::current(), &e),
             Check::ConfirmMissing { .. }
         ));
     }
