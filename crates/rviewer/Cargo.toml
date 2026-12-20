@@ -25,7 +25,7 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita-crossfont"] }
 
-# Windows の窓の仕上げ (メニューバーの分の窓の高さ、タイトルバーの配色、-h の出力先)。
+# Windows の窓の仕上げ (メニューバーの分の窓の高さ、タイトルバーの配色、-h の出力先、画面が点いたときの描き直し)。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
@@ -33,6 +33,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ] }
