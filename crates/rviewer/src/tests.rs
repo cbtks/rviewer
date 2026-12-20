@@ -21,6 +21,7 @@ use rviewer_core::config::{Config, Resource, ResourceType};
 use rviewer_core::model::{Backend, Command as Cmd, Input, Job, SystemBackend};
 use rviewer_core::opener::{Launcher, OpenOptions, OpenedWith};
 use rviewer_core::osdep::{Env, Os};
+use rviewer_core::placement::{Display, WindowPosition};
 use rviewer_core::proc::{BackendError, Failure};
 use slint::ComponentHandle;
 use slint::Model;
@@ -28,6 +29,7 @@ use slint::platform::{PointerEventButton, WindowEvent};
 
 use crate::clipboard::Clip;
 use crate::dialogs::{FolderPicker, PickDone};
+use crate::placement::EndState;
 use crate::shell::{APPEARANCE_POLL, Deps, Handle, Shell, SystemDark};
 use crate::{Dlg, MainWindow};
 
@@ -166,6 +168,8 @@ struct T {
     backend_log: Arc<Mutex<Vec<String>>>,
     /// `Deps::clock` が返す時刻 (ミリ秒)。`advance` で進める。
     clock: Rc<std::cell::Cell<u64>>,
+    /// `Deps::end_state` が返す状態。初めは「ふつうの窓で、位置は取れない」。
+    end_state: Rc<RefCell<EndState>>,
 }
 
 impl T {
@@ -203,6 +207,8 @@ impl T {
         let probes_for_deps = probes.clone();
         let clock: Rc<std::cell::Cell<u64>> = Rc::default();
         let clock_for_deps = clock.clone();
+        let end_state = Rc::new(RefCell::new(EndState::Normal(None)));
+        let end_state_for_deps = end_state.clone();
         let ui = MainWindow::new().unwrap();
         let jobs: Rc<RefCell<VecDeque<Job>>> = Rc::default();
         let copied: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -221,6 +227,7 @@ impl T {
                 picker: picker.clone(),
                 os: Os::current(),
                 env: Env::new(&home_for_deps),
+                end_state: Box::new(move |_| end_state_for_deps.borrow().clone()),
             },
         );
         if !has_geometry {
@@ -240,6 +247,7 @@ impl T {
             probes,
             backend_log,
             clock,
+            end_state,
         }
     }
 
@@ -651,6 +659,82 @@ fn quit_saves_size_and_sash_and_close_button_quits() {
     );
 }
 
+/// ディスプレイが 1 台のときの窓の位置。
+fn window_at(x: i32, y: i32) -> WindowPosition {
+    let display = Display {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    WindowPosition::new(x, y, vec![display])
+}
+
+/// 前回の大きさ (`812x500`) と位置 (120, 80) が保存されている状態で起動する。
+fn with_saved_window() -> T {
+    T::with(
+        |_| Vec::new(),
+        |c| {
+            c.geometry = "812x500".into();
+            c.window_position = Some(window_at(120, 80));
+        },
+        Some(false),
+    )
+}
+
+/// 保存された `config.json` の (大きさ, 位置, 分割の位置)。
+fn saved_window(t: &T) -> (String, Option<WindowPosition>, i64) {
+    let dir = t.tmp.path().join("rv");
+    let env = Env::new(t.tmp.path()).with("RVIEWER_DIR", dir.to_str().unwrap());
+    let cfg = Config::at(Os::Linux, &env).load();
+    (cfg.geometry, cfg.window_position, cfg.sash)
+}
+
+#[test]
+fn quit_saves_position_and_displays() {
+    let t = with_saved_window();
+    *t.end_state.borrow_mut() = EndState::Normal(Some(window_at(-30, 400)));
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(900.0, 600.0));
+    t.key_with_ctrl("q");
+    assert_eq!(
+        saved_window(&t),
+        ("900x600".into(), Some(window_at(-30, 400)), 250)
+    );
+    // ウィンドウを閉じるボタンも同じ扱い
+    *t.end_state.borrow_mut() = EndState::Normal(Some(window_at(7, 8)));
+    t.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert_eq!(saved_window(&t).1, Some(window_at(7, 8)));
+}
+
+/// 位置が取れないとき (Wayland) は、大きさだけを保存し、前の位置を残す。
+#[test]
+fn quit_without_position_keeps_the_previous_one() {
+    let t = with_saved_window();
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(900.0, 600.0));
+    t.key_with_ctrl("q");
+    assert_eq!(
+        saved_window(&t),
+        ("900x600".into(), Some(window_at(120, 80)), 250)
+    );
+}
+
+/// 最大化か最小化のまま終了したら、大きさも位置も前の値を残す。分割の位置は保存する。
+#[test]
+fn quit_maximized_or_minimized_keeps_size_and_position() {
+    let t = with_saved_window();
+    *t.end_state.borrow_mut() = EndState::MaximizedOrMinimized;
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(1920.0, 1000.0));
+    t.ui.set_split_pos(321.0);
+    t.key_with_ctrl("q");
+    assert_eq!(
+        saved_window(&t),
+        ("812x500".into(), Some(window_at(120, 80)), 321)
+    );
+}
+
 // ---------------------------------------------------------------- 外観とウィンドウ
 
 fn rgb(c: u32) -> slint::Color {
@@ -819,7 +903,7 @@ fn window_has_icon() {
     assert!(size.width >= 16 && size.height >= 16, "{size:?}");
 }
 
-/// 起動時に、保存した大きさと分割の位置が戻る。無ければ既定 (1000x650)。位置は扱わない。
+/// 起動時に、保存した大きさと分割の位置が戻る。無ければ既定 (1000x650)。位置は `placement` が戻す。
 #[test]
 fn restores_size_and_sash_at_start() {
     let t = T::with(

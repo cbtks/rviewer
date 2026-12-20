@@ -35,6 +35,7 @@ use crate::clipboard::Clip;
 use crate::dialogs::{self, Active, FolderPicker};
 use crate::keys::to_key;
 use crate::menu::{self, MenuState};
+use crate::placement::{EndState, EndStateProbe};
 use crate::session::{DEFAULT_SIZE, format_geometry, parse_geometry};
 use crate::{Dlg, MainWindow, RowData, theme, winos};
 
@@ -57,6 +58,8 @@ pub struct Deps {
     /// 入力の検証 (表示名の自動、フォルダの有無) に使う OS とホーム。
     pub os: Os,
     pub env: Env,
+    /// 終了するときの窓の状態 (位置、最大化、最小化)。
+    pub end_state: EndStateProbe,
 }
 
 /// OS の明暗の判定 (判定できなければ `None`)。
@@ -721,14 +724,21 @@ impl Shell {
         }
     }
 
-    /// ウィンドウの大きさと分割の位置を `Input::Quit` で返して終了する。
+    /// ウィンドウの大きさと位置、分割の位置を `Input::Quit` で返して終了する。
+    /// 最大化か最小化のときは、大きさと位置を渡さない (前に保存した値が残る)。
     pub fn quit(&mut self, ui: &MainWindow) {
-        let scale = ui.window().scale_factor();
-        let size = ui.window().size().to_logical(scale);
+        let (geometry, position) = match (self.deps.end_state)(ui.window()) {
+            EndState::Normal(position) => {
+                let scale = ui.window().scale_factor();
+                let size = ui.window().size().to_logical(scale);
+                (format_geometry(size.width, size.height), position)
+            }
+            EndState::MaximizedOrMinimized => (String::new(), None),
+        };
         self.dispatch(Input::Quit {
-            geometry: format_geometry(size.width, size.height),
+            geometry,
             sash: ui.get_split_pos().round() as i64,
-            position: None,
+            position,
         });
     }
 
@@ -932,7 +942,7 @@ fn wire(ui: &MainWindow, shell: &Handle) {
             }
         });
     }
-    // ウィンドウを閉じるボタンも、終了の扱い (大きさと分割の位置を保存してから、イベント ループを止める)。
+    // ウィンドウを閉じるボタンも、終了の扱い (大きさと位置、分割の位置を保存してから、イベント ループを止める)。
     {
         let s = Rc::downgrade(shell);
         let w = ui.as_weak();

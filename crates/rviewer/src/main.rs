@@ -7,6 +7,7 @@ mod dialogs;
 mod errlog;
 mod keys;
 mod menu;
+mod placement;
 mod render_watch;
 mod session;
 mod shell;
@@ -65,9 +66,12 @@ fn run() -> Result<(), slint::PlatformError> {
     });
     errlog::debug(|| "Config の読み込み".into());
     let cfg = Config::at(Os::current(), &Env::from_process()).load();
+    // 保存した位置は、窓を作る直前に渡す (#19)。バックエンドを選ぶので、MainWindow::new の前に登録する。
+    let restorer = placement::Restorer::register();
     errlog::debug(|| "MainWindow::new の前".into());
     let ui = MainWindow::new()?;
     errlog::debug(|| "MainWindow::new の後".into());
+    restorer.set(&ui, &cfg);
     // .desktop の StartupWMClass と揃える。ウィンドウを作った後、表示の前に呼ぶ。
     slint::set_xdg_app_id("io.github.cbtks.Rviewer")?;
     errlog::debug(|| "set_xdg_app_id の後".into());
@@ -85,6 +89,7 @@ fn run() -> Result<(), slint::PlatformError> {
             picker: Rc::new(dialogs::RfdPicker),
             os: Os::current(),
             env: Env::from_process(),
+            end_state: Box::new(placement::end_state),
         },
     );
     errlog::debug(|| "Shell::install の後".into());
