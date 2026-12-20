@@ -106,7 +106,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
   - `docs/issue/8/PLANS.md` をコミットする (`issue #8 の計画を追加 (#8)`)
 - 完了条件: `git status` がクリーンで、作業ブランチ上にいる
 
-### S2. 修正: git のキャッシュのフォルダ名 (A)  [ ] 未着手
+### S2. 修正: git のキャッシュのフォルダ名 (A)  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/gitrepo.rs`
@@ -118,7 +118,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
   - 既存の `test_repo_dir` (普通の URL の名前) は変えない
 - 完了条件: `cargo test -p rviewer-core gitrepo::` と `cargo test -p rviewer-core model::tests::` が全件 PASS
 
-### S3. 修正: ファイルの置き換え (B) と `C:x` (D)  [ ] 未着手
+### S3. 修正: ファイルの置き換え (B) と `C:x` (D)  [x] 完了
 - 担当: general-purpose
 - 依存: S2 (同じ crate のビルドが重ならないよう、順に行う)
 - 対象: `crates/rviewer-core/src/backends.rs`
@@ -133,7 +133,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
   - `test_cache_path_windows_rejections` の Linux の名前の確認で、`C:x` だけを `cfg!(windows)` のときに飛ばす。理由をコメントに書く
 - 完了条件: `cargo test -p rviewer-core backends::` が全件 PASS
 
-### S4. 修正: テストに渡す OS (C)  [ ] 未着手
+### S4. 修正: テストに渡す OS (C)  [x] 完了
 - 担当: general-purpose
 - 依存: S3
 - 対象: `crates/rviewer-core/src/model/form.rs`、`crates/rviewer/src/tests.rs`
@@ -142,7 +142,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
   - `crates/rviewer/src/tests.rs` の `Deps { os: Os::Linux, .. }` (222 行付近) を `Os::current()` に変える。この値は追加と編集のダイアログの検証だけが使う。`Config::at` と `SystemBackend::with` の `Os::Linux` は変えない
 - 完了条件: `cargo test -p rviewer-core model::form::` が PASS し、`cargo test -p rviewer` が全件 PASS (`snapshots` は ignored)
 
-### S5. テスト全件と静的確認  [ ] 未着手
+### S5. テスト全件と静的確認  [x] 完了
 - 担当: メイン
 - 依存: S4
 - 作業:
@@ -152,7 +152,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
   - 修正を論理的な単位でコミットする
 - 完了条件: すべて通り、失敗が 0 件。失敗があれば原因を特定し、該当ステップに戻る
 
-### S6. レビュー  [ ] 未着手
+### S6. レビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S5
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
@@ -193,6 +193,10 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
 <!-- plans-exec が追記する。YYYY-MM-DD S<番号>: <結果・判明したこと> -->
 
 - 2026-12-20 S1: `main` (`fc5814d`) から作業ブランチを作り、計画をコミットした。
+- 2026-12-20 S2: `cache_name` を足し、`Repo::new` のフォルダ名にだけ使った。gitrepo の 10 件と model の 41 件が PASS。
+- 2026-12-20 S3: `persist_to` を `fs::rename` に変え、テスト 2 件を足した。backends の 17 件が PASS。
+- 2026-12-20 S4: 実在のパスを使うテストに `Os::current()` を渡した。model::form の 7 件が PASS。
+- 2026-12-20 S5: fmt と clippy が通り、Windows で全件 PASS (rviewer-core 351 件、rviewer 57 件。`snapshots` は ignored)。`test_store_` の繰り返しは 20 回とも PASS。
 
 ## 改訂履歴
 
