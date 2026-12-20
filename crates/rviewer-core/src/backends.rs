@@ -98,8 +98,15 @@ pub fn temp_for(dest: &Path) -> Result<tempfile::NamedTempFile, BackendError> {
 
 /// 書き終えた一時ファイルを `dest` に置き換える。失敗したら一時ファイルは消える。
 pub fn persist_to(tmp: tempfile::NamedTempFile, dest: &Path) -> Result<PathBuf, BackendError> {
-    tmp.persist(dest)
-        .map_err(|e| BackendError(format!("{}: {}", dest.display(), e.error)))?;
+    let err = |e: std::io::Error| BackendError(format!("{}: {e}", dest.display()));
+    // `persist` は使わない。Windows では、置き換え先をほかが開いていると (同じファイルへの置き換えが
+    // 重なったときも) アクセス拒否になる。`fs::rename` は、開いている側が削除の共有を許していれば通る。
+    // Windows で付く「一時ファイル」の属性は `keep` で外れるので、必ず置き換えの前に行う。
+    let path = tmp.into_temp_path().keep().map_err(|e| err(e.error))?;
+    if let Err(e) = fs::rename(&path, dest) {
+        let _ = fs::remove_file(&path);
+        return Err(err(e));
+    }
     Ok(dest.to_path_buf())
 }
 
@@ -938,6 +945,10 @@ mod tests {
         }
         // Linux では `\` や `:` や予約名はただの文字 (ファイル名として正当)
         for ok in ["a\\b", "C:x", "CON", "d/NUL", "x."] {
+            // Windows の `PathBuf` に足すとドライブの指定になるので、`C:x` だけは Windows では確かめられない
+            if cfg!(windows) && ok == "C:x" {
+                continue;
+            }
             let p = cache_path(base, Os::Linux, ok).unwrap();
             assert!(p.starts_with(base), "{ok}");
         }
@@ -1041,6 +1052,38 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["same.bin"]);
+    }
+
+    // 外部のアプリなどが読んでいる間でも置き換えられる
+    #[test]
+    fn test_store_while_reader_has_file_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("a.txt");
+        store(&dest, b"old").unwrap();
+        let mut reader = fs::File::open(&dest).unwrap();
+        store(&dest, b"new").unwrap();
+        // 開いていたハンドルからは古い中身、パスからは新しい中身が読める
+        let mut got = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut got).unwrap();
+        assert_eq!(got, "old");
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+    }
+
+    #[test]
+    fn test_store_failure_leaves_no_temp() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 空でないフォルダには置き換えられない
+        let dest = tmp.path().join("d");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("keep.txt"), "x").unwrap();
+        let e = store(&dest, b"data").unwrap_err();
+        assert!(e.0.starts_with(&format!("{}: ", dest.display())), "{e}");
+        let left: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["d"]);
+        assert!(dest.join("keep.txt").exists());
     }
 
     #[test]
