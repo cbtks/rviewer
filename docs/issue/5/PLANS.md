@@ -135,7 +135,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
   - `docs/issue/5/PLANS.md` をコミットする (`issue #5 の計画を追加 (#5)`)
 - 完了条件: `git status` がクリーンで、作業ブランチ上にいる
 
-### S2. 不安定なテストの修正  [ ] 未着手
+### S2. 不安定なテストの修正  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/remote/tests.rs`、`crates/rviewer-core/src/remote/testkit.rs`
@@ -145,7 +145,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
   - 理由のコメントも写し、2 つのファイルの先頭のコメントに、このコミットの修正を取り込んだことを書く
 - 完了条件: 2 件のテストを 20 回繰り返して、すべて PASS。`remote::` のテストが全件 PASS
 
-### S3. ワークフローの追加  [ ] 未着手
+### S3. ワークフローの追加  [x] 完了
 - 担当: メイン (ファイルが小さく、S5 で直しながら確かめるため)
 - 依存: S2
 - 対象: `.gitattributes`、`.github/workflows/ci.yml`
@@ -213,7 +213,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
   - 開発機で fmt、clippy、`cargo test --workspace`、`cargo build --release` を実行し、コミットする
 - 完了条件: 開発機で 4 つのコマンドがすべて通る。ワークフロー自体は push しないと動かせないので、S5 で確かめる
 
-### S4. レビューとドキュメント  [ ] 未着手
+### S4. レビューとドキュメント  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S3
 - 作業:
@@ -261,6 +261,8 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
 <!-- plans-exec が追記する。YYYY-MM-DD S<番号>: <結果・判明したこと> -->
 
 - 2026-12-20 S1: `main` (`f6555b4`) から作業ブランチを作り、計画をコミットした。
+- 2026-12-20 S2: rmemo の `09d022bc58` の修正を取り込んだ。2 件とも 20 回の繰り返しで PASS、`remote::` の 91 件も PASS。元の失敗は再現させていない (ポートの取り合いは偶然に左右されるため)。
+- 2026-12-20 S3: `.gitattributes` と `ci.yml` を作った。`.gitattributes` でほかのファイルに差分は出ない。開発機で fmt、clippy、全件のテスト、リリース ビルドが通った。
 
 ## 改訂履歴
 
