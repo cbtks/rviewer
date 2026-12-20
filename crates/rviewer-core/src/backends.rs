@@ -98,15 +98,7 @@ pub fn temp_for(dest: &Path) -> Result<tempfile::NamedTempFile, BackendError> {
 
 /// 書き終えた一時ファイルを `dest` に置き換える。失敗したら一時ファイルは消える。
 pub fn persist_to(tmp: tempfile::NamedTempFile, dest: &Path) -> Result<PathBuf, BackendError> {
-    let err = |e: std::io::Error| BackendError(format!("{}: {e}", dest.display()));
-    // `persist` は使わない。Windows では、置き換え先をほかが開いていると (同じファイルへの置き換えが
-    // 重なったときも) アクセス拒否になる。`fs::rename` は、開いている側が削除の共有を許していれば通る。
-    // Windows で付く「一時ファイル」の属性は `keep` で外れるので、必ず置き換えの前に行う。
-    let path = tmp.into_temp_path().keep().map_err(|e| err(e.error))?;
-    if let Err(e) = fs::rename(&path, dest) {
-        let _ = fs::remove_file(&path);
-        return Err(err(e));
-    }
+    osdep::replace_file(tmp, dest).map_err(|e| BackendError(format!("{}: {e}", dest.display())))?;
     Ok(dest.to_path_buf())
 }
 
