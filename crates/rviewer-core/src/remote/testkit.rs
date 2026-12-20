@@ -1,4 +1,5 @@
-//! (コピー元: rmemo の crates/memo-core/src/remote/testkit.rs、コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07。rviewer 用に削ったり直したりしてある)
+//! (コピー元: rmemo の crates/memo-core/src/remote/testkit.rs、コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07。rviewer 用に削ったり直したりしてある。
+//! ポートの再利用で時々失敗するテストの修正を、rmemo のコミット 09d022bc58 から取り込んだ)
 //!
 //! 試験用の SSH / SFTP サーバー (russh + russh-sftp)。元の memo の `tests/sftp_server.py` に相当する。
 //!
@@ -1509,8 +1510,16 @@ mod tests {
         );
         env.write_config(&env.default_config());
         let port = env.port();
+        let knobs = env.knobs();
+        let before = lock(&knobs).connections;
         drop(env);
-        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+        // 止めた後は待ち受けていない。並行して動く別のテストのサーバーが同じポートを取ることがある
+        // ので、繋がったときは、このサーバーが受け付けていない (接続数が増えていない) ことを確かめる
+        if let Ok(c) = std::net::TcpStream::connect(("127.0.0.1", port)) {
+            drop(c);
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(lock(&knobs).connections, before);
+        }
     }
 
     #[test]
