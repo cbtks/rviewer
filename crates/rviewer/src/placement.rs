@@ -23,8 +23,8 @@ use crate::{MainWindow, errlog};
 pub enum EndState {
     /// ふつうの窓。位置が取れないとき (Wayland など) は `None`。
     Normal(Option<WindowPosition>),
-    /// 最大化か最小化。大きさも位置も、ふつうの窓のものではない。
-    MaximizedOrMinimized,
+    /// 最大化、最小化、全画面のどれか。大きさも位置も、ふつうの窓のものではない。
+    NotNormal,
 }
 
 /// 終了するときの窓の状態を取る部品。
@@ -35,10 +35,15 @@ pub fn end_state(window: &slint::Window) -> EndState {
     window
         .with_winit_window(|w| {
             if w.is_minimized() == Some(true) || w.is_maximized() {
-                return EndState::MaximizedOrMinimized;
+                return EndState::NotNormal;
             }
             let displays: Vec<Display> =
                 w.available_monitors().filter_map(|m| display(&m)).collect();
+            // 全画面にする機能は無いが、Linux ではウィンドウ マネージャーの操作で全画面になる。X11 の
+            // `fullscreen()` は、アプリが自分でしたときしか分からないので、大きさでも見る。
+            if w.fullscreen().is_some() || fills_display(w.inner_size().into(), &displays) {
+                return EndState::NotNormal;
+            }
             // 一覧が空のものを保存すると、次の起動で読めない
             let position = w
                 .outer_position()
@@ -156,6 +161,11 @@ fn display(m: &MonitorHandle) -> Option<Display> {
     })
 }
 
+/// 窓の中身の大きさが、どれかのディスプレイとちょうど同じか (全画面とみなす)。
+fn fills_display(inner: (u32, u32), displays: &[Display]) -> bool {
+    displays.iter().any(|d| (d.width, d.height) == inner)
+}
+
 /// 論理 px の幅を物理 px にする。どのディスプレイの拡大率になるかは窓を作るまで決まらないので、
 /// 最も小さい拡大率を使う (幅を小さめに見て、迷う位置では戻さない)。
 fn physical_width(logical: f32, scales: impl Iterator<Item = f64>) -> u32 {
@@ -166,6 +176,22 @@ fn physical_width(logical: f32, scales: impl Iterator<Item = f64>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_is_told_by_size() {
+        let display = |x, width, height| Display {
+            x,
+            y: 0,
+            width,
+            height,
+        };
+        let displays = [display(0, 1920, 1080), display(1920, 2560, 1440)];
+        assert!(fills_display((1920, 1080), &displays));
+        assert!(fills_display((2560, 1440), &displays));
+        assert!(!fills_display((1920, 1032), &displays));
+        assert!(!fills_display((2560, 1080), &displays));
+        assert!(!fills_display((1920, 1080), &[]));
+    }
 
     #[test]
     fn physical_width_uses_the_smallest_scale() {

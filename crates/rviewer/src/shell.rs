@@ -725,7 +725,7 @@ impl Shell {
     }
 
     /// ウィンドウの大きさと位置、分割の位置を `Input::Quit` で返して終了する。
-    /// 最大化か最小化のときは、大きさと位置を渡さない (前に保存した値が残る)。
+    /// 最大化、最小化、全画面のときは、大きさと位置を渡さない (前に保存した値が残る)。
     pub fn quit(&mut self, ui: &MainWindow) {
         let (geometry, position) = match (self.deps.end_state)(ui.window()) {
             EndState::Normal(position) => {
@@ -733,7 +733,7 @@ impl Shell {
                 let size = ui.window().size().to_logical(scale);
                 (format_geometry(size.width, size.height), position)
             }
-            EndState::MaximizedOrMinimized => (String::new(), None),
+            EndState::NotNormal => (String::new(), None),
         };
         self.dispatch(Input::Quit {
             geometry,

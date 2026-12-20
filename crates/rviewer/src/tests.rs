@@ -724,7 +724,7 @@ fn quit_without_position_keeps_the_previous_one() {
 #[test]
 fn quit_maximized_or_minimized_keeps_size_and_position() {
     let t = with_saved_window();
-    *t.end_state.borrow_mut() = EndState::MaximizedOrMinimized;
+    *t.end_state.borrow_mut() = EndState::NotNormal;
     t.ui.window()
         .set_size(slint::LogicalSize::new(1920.0, 1000.0));
     t.ui.set_split_pos(321.0);

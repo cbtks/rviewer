@@ -102,7 +102,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/keys.rs` | Slint のキーを `model::Key` に変える |
 | `src/clipboard.rs` | クリップボード (arboard) |
 | `src/session.rs` | ウィンドウの大きさ (`WxH`) の変換 |
-| `src/placement.rs` | ウィンドウの位置の取得と復元。`BackendSelector` で winit のハンドラを登録し、窓を作る直前の `resumed` で位置を渡す (作った後に動かすとちらつく)。登録は `MainWindow::new` より前。renderer の名前は指定しない (`SLINT_BACKEND` が効かなくなる)。最大化か最小化のまま終了したら、前の大きさと位置を残す |
+| `src/placement.rs` | ウィンドウの位置の取得と復元。`BackendSelector` で winit のハンドラを登録し、窓を作る直前の `resumed` で位置を渡す (作った後に動かすとちらつく)。登録は `MainWindow::new` より前。renderer の名前は指定しない (`SLINT_BACKEND` が効かなくなる)。最大化、最小化、全画面のまま終了したら、前の大きさと位置を残す |
 | `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`)、画面が消灯から点灯に変わったときの描き直し (`watch_display`。消灯中に OpenGL で描いたものは画面に出ないため。`request_redraw` は前の要求が残っていると何もしないので `InvalidateRect` を使う) |
 | `src/render_watch.rs` | 起動の監視と描画の記録 (`docs/issue/4/PLANS.md`)。窓を出して 10 秒の時点で、最初の 1 枚が描かれていないか UI スレッドが応答しないときだけ、`error.log` に 1 回書く。最小化と消灯では書かない。`RVIEWER_DEBUG=1` のときは描画の方式と最初の 1 枚も書く。描いたものが画面に出たかは分からない |
 | `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |
