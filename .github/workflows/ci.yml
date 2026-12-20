@@ -1,0 +1,56 @@
+# PR と main で、Ubuntu と Windows のビルドとテストを確かめる。
+# RUSTFLAGS は設定しない。設定すると .cargo/config.toml の crt-static が効かなくなる。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同じ PR に続けて push したら、古い実行を止める (main の実行は止めない)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      # 使う action は、中身が後から変わらないようにコミットで指定する
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ビルドに要るパッケージを入れる (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libfreetype-dev
+      - name: Rust (stable) を入れる
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # 上限 (10 GB) を超えないよう、保存は main だけ。PR は main のキャッシュを読む
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: fmt
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: テスト
+        run: cargo test --workspace
+      - name: リリース ビルド (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release

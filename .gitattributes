@@ -1,0 +1,2 @@
+# どの OS で取り出しても LF にする (Git for Windows の既定では CRLF になる)
+* text=auto eol=lf

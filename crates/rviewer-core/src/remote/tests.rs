@@ -1,4 +1,5 @@
-//! (コピー元: rmemo の crates/memo-core/src/remote/tests.rs、コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07。rviewer 用に削ったり直したりしてある)
+//! (コピー元: rmemo の crates/memo-core/src/remote/tests.rs、コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07。rviewer 用に削ったり直したりしてある。
+//! ポートの再利用で時々失敗するテストの修正を、rmemo のコミット 09d022bc58 から取り込んだ)
 //!
 //! 接続と認証のテスト (元の `tests/test_remote.py` の known_hosts、認証、config、ProxyJump、接続の管理)。
 //! 試験用のサーバーは `remote::testkit`。本物の `~/.ssh` と `SSH_AUTH_SOCK` には触れない。
@@ -1142,11 +1143,11 @@ async fn reconnect_gives_up_when_server_gone() {
     let mgr = t.mgr();
     let loc = t.loc();
     exists(&mgr, &loc, "/home/user").await.unwrap();
-    // 繋ぎ直す先を、待ち受けていないポートにする
-    let dead = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
+    // 繋ぎ直す先を、待ち受けていないポートにする。ポートは listen しないソケットで持ち続ける
+    // (手放すと、並行して動く別のテストのサーバーが同じポートで待ち受けることがある)
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let dead = reserved.local_addr().unwrap().port();
     t.env.write_config(&format!(
         "Host test\n  HostName 127.0.0.1\n  Port {dead}\n  User user\n"
     ));
