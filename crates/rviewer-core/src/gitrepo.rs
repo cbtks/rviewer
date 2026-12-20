@@ -136,6 +136,18 @@ pub fn repo_name(url: &str) -> String {
     if last.is_empty() { url } else { last }.to_owned()
 }
 
+/// `repo_name` の値を、キャッシュのフォルダ名に使える形にする。制御文字と、Windows のファイル名に
+/// 使えない文字 (パスの区切りを含む) を `_` に置き換える。どちらの OS でも同じ。
+fn cache_name(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '<' | '>' | '"' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect()
+}
+
 /// `base` (親の環境) に、端末で入力させないための設定を足した環境変数。
 /// `GIT_SSH_COMMAND` が設定済みならそれを尊重する (空文字も設定済みとして扱う)。
 pub fn git_env_from(base: impl IntoIterator<Item = (String, String)>) -> HashMap<String, String> {
@@ -175,7 +187,8 @@ fn fetched() -> &'static Mutex<HashSet<(PathBuf, String)>> {
 #[derive(Debug, Clone)]
 pub struct Repo {
     pub url: String,
-    /// `<cache>/git/<repo名>-<sha1(url) の先頭 16 桁>`。
+    /// `<cache>/git/<repo名>-<sha1(url) の先頭 16 桁>`。repo 名の中の、フォルダ名に使えない文字は
+    /// `_` に置き換える。置き換えて同じ名前になっても、元の URL のハッシュで別のフォルダになる。
     pub dir: PathBuf,
 }
 
@@ -185,9 +198,8 @@ impl Repo {
         let url = url.trim().to_owned();
         let digest = Sha1::digest(url.as_bytes());
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-        let dir = cache
-            .join("git")
-            .join(format!("{}-{}", repo_name(&url), &hex[..16]));
+        let name = cache_name(&repo_name(&url));
+        let dir = cache.join("git").join(format!("{name}-{}", &hex[..16]));
         Repo { url, dir }
     }
 
@@ -438,6 +450,32 @@ mod tests {
         assert_eq!(
             r.dir,
             Path::new("/c/git").join(format!("repo-{}", &h[..16]))
+        );
+    }
+
+    // パスの部分が無い URL は、名前が URL 全体になる。フォルダ名に使えない文字は置き換える。
+    #[test]
+    fn test_repo_dir_replaces_unsafe_chars() {
+        let cache = Path::new("/c");
+        for url in [
+            "file://C:\\Users\\me\\work",
+            "https://example.com",
+            "https://example.com/a:b",
+        ] {
+            let r = Repo::new(url, cache);
+            assert_eq!(r.url, url);
+            assert_eq!(r.dir.parent().unwrap(), cache.join("git"), "{url}");
+            let name = r.dir.file_name().unwrap().to_str().unwrap();
+            assert!(
+                !name.contains(|c: char| c.is_control() || "\\/:<>\"|?*".contains(c)),
+                "{name}"
+            );
+        }
+        assert_eq!(cache_name("a\u{1}b\\/:<>\"|?*c"), "a_b_________c");
+        // 置き換えで名前が重なっても、別のフォルダになる。
+        assert_ne!(
+            Repo::new("https://example.com/a:b", cache).dir,
+            Repo::new("https://example.com/a_b", cache).dir
         );
     }
 
