@@ -1,6 +1,6 @@
 # issue #5: CI (GitHub Actions) で Ubuntu のテストと Windows のビルドを確かめる
 
-- 状態: 実行中
+- 状態: 完了 (2026-12-20)
 - issue: https://github.com/cbtks/rviewer/issues/5
 - ブランチ: `feature/issue5-ci`
 - 作成: 2026-12-20
@@ -222,7 +222,7 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
   - `CLAUDE.md`: 「コマンド」に、CI が PR と `main` で確かめること (内容と OS) と、`RUSTFLAGS` を設定しないことを書く。「rmemo からコピーしたコード」の `remote/` の行に、`09d022bc58` の修正を取り込んだことを書く
 - 完了条件: 未対応の指摘が無く、記述が `ci.yml` と一致している
 
-### S5. PR の作成と CI の確認  [~] 実行中
+### S5. PR の作成と CI の確認  [x] 完了
 - 担当: メイン
 - 依存: S4
 - 作業:
@@ -233,13 +233,13 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
 - ⏸ 利用者確認: push と PR 作成の前に、コミットの一覧と PR の本文案を示して承認を得る。CI を通すための修正と、S6 の記録を同じブランチに push してよいかも、あわせて尋ねる
 - 完了条件: PR の CI で、Ubuntu と Windows のジョブが両方とも成功した
 
-### S6. 記録とマージの依頼  [ ] 未着手
+### S6. 記録とマージの依頼  [x] 完了
 - 担当: メイン
 - 依存: S5
 - 作業: PR の URL、CI の結果と時間を計画に書き、状態を「完了」にして、マージの前に push する。その push の CI も通ったら、マージしてよいことを利用者に伝える
 - 完了条件: 完了の記録が PR に含まれ、最後のコミットの CI が通っている
 
-### S7. 後始末  [ ] 未着手
+### S7. 後始末  [ ] マージの後に行う (結果は利用者に伝え、ここには記録しない)
 - 担当: メイン
 - 依存: S6 (利用者によるマージの後)
 - 作業:
@@ -264,6 +264,8 @@ Rust は README と同じ「stable」にする。新しい stable で clippy の
 - 2026-12-20 S2: rmemo の `09d022bc58` の修正を取り込んだ。2 件とも 20 回の繰り返しで PASS、`remote::` の 91 件も PASS。元の失敗は再現させていない (ポートの取り合いは偶然に左右されるため)。
 - 2026-12-20 S3: `.gitattributes` と `ci.yml` を作った。`.gitattributes` でほかのファイルに差分は出ない。開発機で fmt、clippy、全件のテスト、リリース ビルドが通った。
 - 2026-12-20 S4: `/code-review` (high) の指摘は 0 件。README に CI のバッジ、`CLAUDE.md` に CI の説明と、取り込んだ rmemo のコミットを書いた。
+- 2026-12-20 S5: 利用者の承認を得て push し、PR を作成した: https://github.com/cbtks/rviewer/pull/15 。CI は 1 回目で両方の OS が通った。`actions/checkout` は SHA-256 のリポジトリを取得できた。件数は手元と同じ (Ubuntu 380 件と 58 件、Windows 354 件と 57 件) で、飛ばされたのは `snapshots` だけ。キャッシュの無い時間は、Ubuntu が 242 秒 (clippy 121 秒、テスト 106 秒)、Windows が 795 秒 (clippy 194 秒、テスト 136 秒、リリース ビルド 443 秒)。
+- 2026-12-20 S6: 完了の記録を、マージの前に PR #15 へ入れた。`main` の CI とキャッシュの確認 (S7) は、マージの後に行う。
 
 ## 改訂履歴
 
