@@ -72,7 +72,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 
 | モジュール | 内容 | 状態 |
 |---|---|---|
-| `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く)。`Os` / `Env`。Windows でパッケージ (MSIX) として動くときは、`Env::from_process()` がファミリ名を取り、3 つの場所を `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\{Roaming,Local}\rviewer` の下にする (AppData への書き込みの振り替え先と同じ。外部のアプリに実在のパスを渡すため)。自分のパッケージ (`cbtks.rviewer_`) のときだけ使う | あり (rmemo から写した) |
+| `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く) と、一時ファイルでの置き換え `replace_file` (保存や取り寄せでは、`tempfile` の `persist` ではなくこれを使う。`persist` は、置き換え先をほかが開いていると Windows で失敗する)。`Os` / `Env`。Windows でパッケージ (MSIX) として動くときは、`Env::from_process()` がファミリ名を取り、3 つの場所を `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\{Roaming,Local}\rviewer` の下にする (AppData への書き込みの振り替え先と同じ。外部のアプリに実在のパスを渡すため)。自分のパッケージ (`cbtks.rviewer_`) のときだけ使う | あり (rmemo から写した) |
 | `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
 | `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ) | あり |
 | `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
@@ -136,7 +136,7 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `third_party/crossfont/` | `third_party/crossfont/` | なし (ディレクトリごと) |
 | `Cargo.toml` の `[patch.crates-io]` | `Cargo.toml` | `[profile.dev] debug = 0` を足した |
 | `Makefile` | `Makefile` | 名前の置き換え。`build` / `check-windows` とアイコンの導入を足した |
-| `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。パッケージ (MSIX) のときの場所を足した。`runtime_dir` を削った。`Env::get` を公開した |
+| `crates/rviewer-core/src/osdep.rs` | `crates/memo-core/src/osdep.rs` | フォントと改行を削った。`RVIEWER_DIR`、`~/.config/rviewer` にし、`data_dir` を `config_dir` に改名した。`cache_dir` と新しい `data_dir` を足した (xviewer と同じ 3 つの場所)。パッケージ (MSIX) のときの場所を足した。`runtime_dir` を削った。`Env::get` を公開した。一時ファイルでの置き換え `replace_file` を足した |
 | `crates/rviewer/src/main.rs`、`build.rs`、`Cargo.toml` | `crates/rmemo/` の同名のファイル | 起動を rviewer の流れに書き直した。`build.rs` はデバッグ情報と、Windows の exe のリソースを足した |
 | `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` を足した。記録は `errlog` へ |
 | `crates/rviewer/src/errlog.rs` | `crates/rmemo/src/errlog.rs` | 環境変数を `RVIEWER_DEBUG`、場所を `osdep::data_dir` にした。キーの記録を起動の段階などの `debug` に置き換えた。パニックのフックは元のフックも呼ぶ。時刻にミリ秒を付けた |

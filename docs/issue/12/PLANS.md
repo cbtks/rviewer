@@ -112,13 +112,13 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - 修正とテストをコミットする
 - 完了条件: すべて通り、失敗が 0 件。失敗があれば原因を特定し、S3 に戻る
 
-### S5. レビュー  [~] 実行中
+### S5. レビュー  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S4
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
 - 完了条件: 未対応の指摘が無い。直したときは S4 をやり直して全件 PASS
 
-### S6. ドキュメント  [ ] 未着手
+### S6. ドキュメント  [x] 完了
 - 担当: メイン
 - 依存: S5
 - 対象: `CLAUDE.md`
@@ -128,7 +128,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - `README.md` と `PRIVACY.md` は、書いてある内容が変わらないので直さない
 - 完了条件: `CLAUDE.md` の記述が実装と一致している
 
-### S7. PR 発行  [ ] 未着手
+### S7. PR 発行  [~] 実行中
 - 担当: メイン
 - 依存: S6
 - 作業:
@@ -160,6 +160,8 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
 - 2026-12-20 S2: テスト 2 件を足した。修正の前は `save_while_reader_has_file_open` だけが os error 5 で失敗し、不具合を捉えていることを確かめた。
 - 2026-12-20 S3: `osdep::replace_file` を作り、`Config::save` と `backends::persist_to` から呼ぶ形にした。`.persist(` は 0 件になった。
 - 2026-12-20 S4: fmt と clippy が通り、Windows で全件 PASS (rviewer-core 354 件、rviewer 57 件。`snapshots` は ignored)。
+- 2026-12-20 S5: `/code-review` (high) の指摘は 0 件。コードは変えていない。
+- 2026-12-20 S6: `CLAUDE.md` の `osdep` の説明と、コピーしたコードの表に `replace_file` を足した。
 
 ## 改訂履歴
 
