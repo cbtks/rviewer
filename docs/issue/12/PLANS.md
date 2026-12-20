@@ -1,6 +1,6 @@
 # issue #12: Windows で、config.json をほかのアプリが開いていると設定の保存に失敗することがある
 
-- 状態: 実行中
+- 状態: 完了 (2026-12-20)
 - issue: https://github.com/cbtks/rviewer/issues/12
 - ブランチ: `feature/issue12-config-save`
 - 作成: 2026-12-20
@@ -128,7 +128,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
   - `README.md` と `PRIVACY.md` は、書いてある内容が変わらないので直さない
 - 完了条件: `CLAUDE.md` の記述が実装と一致している
 
-### S7. PR 発行  [~] 実行中
+### S7. PR 発行  [x] 完了
 - 担当: メイン
 - 依存: S6
 - 作業:
@@ -137,7 +137,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
 - ⏸ 利用者確認: push と PR 作成の前に、コミットの一覧と PR の本文案を示して承認を得る。あわせて、非スコープの項目を起票するかと、S8 の記録を同じブランチに push してよいかも尋ねる
 - 完了条件: PR の URL と Ubuntu の結果を記録した
 
-### S8. 後始末  [ ] 未着手
+### S8. 後始末  [x] 完了
 - 担当: メイン
 - 依存: S7
 - 作業:
@@ -163,6 +163,8 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
 - 2026-12-20 S5: `/code-review` (high) の指摘は 0 件。コードは変えていない。
 - 2026-12-20 S6: `CLAUDE.md` の `osdep` の説明と、コピーしたコードの表に `replace_file` を足した。
 - 2026-12-20 S7: 利用者の承認を得て push し、PR を作成した: https://github.com/cbtks/rviewer/pull/14 。Ubuntu での確認は、利用者の結果待ち。非スコープの 2 件は起票しない案を示し、起票の希望は無かった。
+- 2026-12-20 S7: 利用者が Ubuntu で実行した結果、`make test` は全件 PASS (rviewer-core 380 件、rviewer 58 件)。`make lint` (fmt と clippy) も通った。
+- 2026-12-20 S8: 起票した issue は無い。完了の記録を、マージの前に PR #14 へ入れた。
 
 ## 改訂履歴
 
