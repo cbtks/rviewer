@@ -162,6 +162,7 @@ Windows では、`config.json` をほかのアプリが読み取りで開いて�
 - 2026-12-20 S4: fmt と clippy が通り、Windows で全件 PASS (rviewer-core 354 件、rviewer 57 件。`snapshots` は ignored)。
 - 2026-12-20 S5: `/code-review` (high) の指摘は 0 件。コードは変えていない。
 - 2026-12-20 S6: `CLAUDE.md` の `osdep` の説明と、コピーしたコードの表に `replace_file` を足した。
+- 2026-12-20 S7: 利用者の承認を得て push し、PR を作成した: https://github.com/cbtks/rviewer/pull/14 。Ubuntu での確認は、利用者の結果待ち。非スコープの 2 件は起票しない案を示し、起票の希望は無かった。
 
 ## 改訂履歴
 
