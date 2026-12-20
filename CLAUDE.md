@@ -16,7 +16,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - アイコン (`rviewer.ico`) の作り直し: PNG を変えたら `RVIEWER_UPDATE_ICO=1` を付けて `cargo test -p rviewer ico_`。
 - Windows に `make` が無いときは、`Makefile` の中の cargo コマンドを直接実行する。
 - 導入と削除: `make install` / `make uninstall`。sudo は使わない。`PREFIX` の既定は `~/.local`。試すときは `PREFIX=$(mktemp -d)` を渡す。
-- Windows での `cargo test --workspace` は、以前から 19 件が失敗する (`file://C:\...` の URL、`\` 区切りのパスなどのため。配布物とは別件)。それ以外の失敗が無いことを確かめる。
+- Windows でも `cargo test --workspace` の全件が通る。失敗があれば、新しい不具合として調べる。
 - sudo の要るコマンドは使わない。
 - 標準入力を待つコマンド (`cat` や対話シェル) を残さない。
 - debug ビルドは `[profile.dev] debug = 0` にしてある。外すと target が 7 GB を超える。

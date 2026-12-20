@@ -152,20 +152,20 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
   - 修正を論理的な単位でコミットする
 - 完了条件: すべて通り、失敗が 0 件。失敗があれば原因を特定し、該当ステップに戻る
 
-### S6. レビュー  [~] 実行中
+### S6. レビュー  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S5
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
 - 完了条件: 未対応の指摘が無い。直したときは S5 をやり直して全件 PASS
 
-### S7. ドキュメント  [ ] 未着手
+### S7. ドキュメント  [x] 完了
 - 担当: メイン
 - 依存: S6
 - 対象: `CLAUDE.md`
 - 作業: 「コマンド」の「Windows での `cargo test --workspace` は、以前から 19 件が失敗する…」の項目を、「Windows でも `cargo test --workspace` の全件が通る」に変える。`README.md` は失敗に触れておらず、`PRIVACY.md` も保存するものが変わらないので直さない。`docs/issue/6/PLANS.md` は当時の記録なので直さない
 - 完了条件: `CLAUDE.md` に「19 件」が残っていない
 
-### S8. PR 発行  [ ] 未着手
+### S8. PR 発行  [~] 実行中
 - 担当: メイン
 - 依存: S7
 - 作業:
@@ -197,6 +197,8 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
 - 2026-12-20 S3: `persist_to` を `fs::rename` に変え、テスト 2 件を足した。backends の 17 件が PASS。
 - 2026-12-20 S4: 実在のパスを使うテストに `Os::current()` を渡した。model::form の 7 件が PASS。
 - 2026-12-20 S5: fmt と clippy が通り、Windows で全件 PASS (rviewer-core 351 件、rviewer 57 件。`snapshots` は ignored)。`test_store_` の繰り返しは 20 回とも PASS。
+- 2026-12-20 S6: `/code-review` (high) の指摘は 0 件。コードは変えていない。
+- 2026-12-20 S7: `CLAUDE.md` の「19 件が失敗する」を、全件が通ることに変えた。
 
 ## 改訂履歴
 
