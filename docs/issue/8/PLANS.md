@@ -1,6 +1,6 @@
 # issue #8: Windows で失敗するテスト 19 件を直す
 
-- 状態: 実行中
+- 状態: 完了 (2026-12-20)
 - issue: https://github.com/cbtks/rviewer/issues/8
 - ブランチ: `feature/issue8-windows-tests`
 - 作成: 2026-12-20
@@ -165,7 +165,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
 - 作業: 「コマンド」の「Windows での `cargo test --workspace` は、以前から 19 件が失敗する…」の項目を、「Windows でも `cargo test --workspace` の全件が通る」に変える。`README.md` は失敗に触れておらず、`PRIVACY.md` も保存するものが変わらないので直さない。`docs/issue/6/PLANS.md` は当時の記録なので直さない
 - 完了条件: `CLAUDE.md` に「19 件」が残っていない
 
-### S8. PR 発行  [~] 実行中
+### S8. PR 発行  [x] 完了
 - 担当: メイン
 - 依存: S7
 - 作業:
@@ -174,7 +174,7 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
 - ⏸ 利用者確認: push と PR 作成の前に、コミットの一覧と PR の本文案を示して承認を得る。あわせて、Ubuntu での `make test` と `make lint` の実行を依頼する (利用者は了承済み、2026-12-20)
 - 完了条件: PR の URL を記録した
 
-### S9. 後始末  [ ] 未着手
+### S9. 後始末  [x] 完了
 - 担当: メイン
 - 依存: S8
 - 作業: 非スコープの項目と、作業中に見つけた別件を issue にするかを利用者に確認し、承認されたものを起票する
@@ -199,6 +199,10 @@ Windows での `cargo test --workspace` は、`main` (`fc5814d`) で 19 件失�
 - 2026-12-20 S5: fmt と clippy が通り、Windows で全件 PASS (rviewer-core 351 件、rviewer 57 件。`snapshots` は ignored)。`test_store_` の繰り返しは 20 回とも PASS。
 - 2026-12-20 S6: `/code-review` (high) の指摘は 0 件。コードは変えていない。
 - 2026-12-20 S7: `CLAUDE.md` の「19 件が失敗する」を、全件が通ることに変えた。
+- 2026-12-20 S8: 利用者の承認を得て push し、PR を作成した: https://github.com/cbtks/rviewer/pull/11 。Ubuntu での `make test` と `make lint` は、利用者の結果待ち。
+- 2026-12-20 S8: 利用者が Ubuntu で実行した結果、`make test` は全件 PASS (rviewer-core 377 件、rviewer 58 件)。`make lint` (fmt と clippy) も通った。
+- 2026-12-20 S8: 利用者が PR #11 をマージした (`2c58a00`)。issue #8 も閉じた。
+- 2026-12-20 S9: 利用者の承認を得て、設定の保存 (`Config::save`) の件を #12 として起票した。排他で開かれたファイルの取り寄せと、`file://C:\...` の既定の表示名は起票していない。
 
 ## 改訂履歴
 
