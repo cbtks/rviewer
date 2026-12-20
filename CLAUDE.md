@@ -17,6 +17,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - Windows に `make` が無いときは、`Makefile` の中の cargo コマンドを直接実行する。
 - 導入と削除: `make install` / `make uninstall`。sudo は使わない。`PREFIX` の既定は `~/.local`。試すときは `PREFIX=$(mktemp -d)` を渡す。
 - Windows でも `cargo test --workspace` の全件が通る。失敗があれば、新しい不具合として調べる。
+- CI (`.github/workflows/ci.yml`): PR と `main` への push で、Ubuntu と Windows の clippy とテスト、Ubuntu の fmt、Windows のリリース ビルドを確かめる。`RUSTFLAGS` は設定しない (`crt-static` が効かなくなる)。action はコミットで指定する。
 - sudo の要るコマンドは使わない。
 - 標準入力を待つコマンド (`cat` や対話シェル) を残さない。
 - debug ビルドは `[profile.dev] debug = 0` にしてある。外すと target が 7 GB を超える。
@@ -143,6 +144,6 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
 | `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス) |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
-| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った |
+| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ |
 
 コピーしたコードを足したら、この表に足す。rmemo の `remote::is_dead` は russh-sftp のエラーの文言に頼っているので、russh / russh-sftp を上げるときは確かめる。

@@ -1,5 +1,7 @@
 # rviewer
 
+[![CI](https://github.com/cbtks/rviewer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cbtks/rviewer/actions/workflows/ci.yml)
+
 ローカル ディレクトリ、リモート ディレクトリ (SSH)、git リポジトリ (GitHub / GitLab ほか、https / ssh) を
 ひとつの一覧で管理し、ツリーで中身を見るためのビューアです。
 [xviewer](https://github.com/cbtks/xviewer) (Python + tkinter) を、Rust と [Slint](https://slint.dev/) で作り直したものです。
