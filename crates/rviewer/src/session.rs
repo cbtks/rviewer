@@ -1,4 +1,4 @@
-//! ウィンドウの大きさ (`WxH`、論理 px) の変換。保存と復元は `config` の `geometry` (大きさだけ。位置は U4 で保存しない)。
+//! ウィンドウの大きさ (`WxH`、論理 px) の変換。保存と復元は `config` の `geometry` (大きさだけ。位置は `placement`)。
 
 /// 既定の大きさ (論理 px)。
 pub const DEFAULT_SIZE: (f32, f32) = (1000.0, 650.0);

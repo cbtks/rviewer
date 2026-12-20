@@ -1,6 +1,6 @@
 //! 設定ファイル `config.json` (リソース一覧、リソースごとの最後の位置、各種オプション) の読み書き。
 //!
-//! 形式は xviewer の `config.json` と同じ (ファイルを写せば使える)。
+//! 形式は xviewer の `config.json` と同じ (ファイルを写せば使える)。`window_position` だけは rviewer で足した。
 //! 場所は `osdep::config_dir` / `cache_dir` / `data_dir` (`RVIEWER_DIR` で上書きできる)。
 //!
 //! 読み込みは寛容にする。壊れた JSON は警告して既定値、型が違う項目は既定値、
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::appearance::normalize_appearance;
 use crate::osdep::{self, Env, Os};
+use crate::placement::WindowPosition;
 
 /// Markdown 内の HTML の扱い: text (文字として表示) / safe (CSP で守って描画) / raw (そのまま描画)。
 pub const MARKDOWN_HTML_MODES: [&str; 3] = ["text", "safe", "raw"];
@@ -210,8 +211,10 @@ pub struct Config {
     pub markdown_html: String,
     /// テキストファイルを渡すコマンド。`{file}` があればそこへ、無ければ末尾にファイルを付ける。
     pub memo_command: String,
-    /// ウィンドウの大きさ `WxH` (空は保存なし)。位置は扱わない。
+    /// ウィンドウの大きさ `WxH` (空は保存なし)。位置は `window_position`。
     pub geometry: String,
+    /// ウィンドウの位置と、そのときのディスプレイの構成 (`None` は保存なし)。
+    pub window_position: Option<WindowPosition>,
     pub sash: i64,
     /// 外観: system (OS に合わせる) / light / dark。
     pub appearance: String,
@@ -226,6 +229,8 @@ struct Out<'a> {
     markdown_html: &'a str,
     memo_command: &'a str,
     geometry: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_position: Option<&'a WindowPosition>,
     sash: i64,
     appearance: &'a str,
 }
@@ -242,6 +247,7 @@ impl Config {
             markdown_html: DEFAULT_MARKDOWN_HTML.to_owned(),
             memo_command: "memo".to_owned(),
             geometry: String::new(),
+            window_position: None,
             sash: 0,
             appearance: "system".to_owned(),
         }
@@ -329,6 +335,9 @@ impl Config {
         self.markdown_html = normalize_markdown_html(data.get("markdown_html")).to_owned();
         self.memo_command = str_or(data.get("memo_command"), "memo");
         self.geometry = normalize_geometry(&str_or(data.get("geometry"), ""));
+        self.window_position = data
+            .get("window_position")
+            .and_then(WindowPosition::from_value);
         self.appearance =
             normalize_appearance(data.get("appearance").and_then(Value::as_str)).to_owned();
         self.sash = match data.get("sash") {
@@ -358,6 +367,7 @@ impl Config {
             markdown_html: &self.markdown_html,
             memo_command: &self.memo_command,
             geometry: normalize_geometry(&self.geometry),
+            window_position: self.window_position.as_ref(),
             sash: self.sash,
             appearance: &self.appearance,
         };
@@ -427,6 +437,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::placement::Display;
     use serde_json::json;
 
     const WIN: Os = Os::Windows;
@@ -689,6 +700,110 @@ mod tests {
         let cfg = Config::at(LIN, &iso.env).load();
         assert_eq!(cfg.geometry, "900x600");
         assert!(cfg.to_json().contains("\"geometry\": \"900x600\""));
+    }
+
+    #[test]
+    fn window_position_roundtrip() {
+        let iso = isolated();
+        let display = |x, y, width, height| Display {
+            x,
+            y,
+            width,
+            height,
+        };
+        let (main, left) = (display(0, 0, 1920, 1080), display(-2560, -200, 2560, 1440));
+        let mut cfg = Config::at(LIN, &iso.env);
+        cfg.geometry = "900x600".into();
+        cfg.window_position = Some(WindowPosition::new(-120, 80, vec![main, left]));
+        cfg.save().unwrap();
+
+        let v: Value = serde_json::from_str(&fs::read_to_string(&cfg.path).unwrap()).unwrap();
+        assert_eq!(
+            v["window_position"],
+            json!({
+                "x": -120,
+                "y": 80,
+                "displays": [
+                    {"x": -2560, "y": -200, "width": 2560, "height": 1440},
+                    {"x": 0, "y": 0, "width": 1920, "height": 1080},
+                ],
+            })
+        );
+        assert_eq!(v["geometry"], "900x600");
+        assert_eq!(Config::at(LIN, &iso.env).load(), cfg);
+
+        // 並びが違うファイルも、読むときに並べ替える
+        let mut v = v;
+        v["window_position"]["displays"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        write_config(&iso, &v.to_string());
+        assert_eq!(Config::at(LIN, &iso.env).load(), cfg);
+    }
+
+    #[test]
+    fn window_position_is_omitted_when_none() {
+        let mut cfg = Config::new("/x");
+        // geometry の位置は、構成が分からないので使わない
+        assert!(
+            cfg.apply_json(&json!({"geometry": "900x600+1+2"}).to_string())
+                .is_empty()
+        );
+        assert_eq!(cfg.geometry, "900x600");
+        assert_eq!(cfg.window_position, None);
+        assert!(!cfg.to_json().contains("window_position"));
+    }
+
+    #[test]
+    fn window_position_of_wrong_shape_is_ignored() {
+        let good = json!({
+            "x": 1, "y": 2,
+            "displays": [{"x": 0, "y": 0, "width": 1920, "height": 1080}],
+        });
+        let load = |v: &Value| {
+            let mut cfg = Config::new("/x");
+            let warns = cfg.apply_json(&json!({"window_position": v}).to_string());
+            assert!(warns.is_empty(), "{v}");
+            cfg.window_position
+        };
+        assert!(load(&good).is_some());
+
+        for bad in [
+            Value::Null,
+            json!("1x2"),
+            json!(5),
+            json!({}),
+            json!([1, 2, [[0, 0, 1920, 1080]]]),
+        ] {
+            assert_eq!(load(&bad), None, "{bad}");
+        }
+        let over = i64::from(i32::MAX) + 1;
+        let under = i64::from(i32::MIN) - 1;
+        let cases = [
+            ("/x", json!("1")),
+            ("/x", Value::Null),
+            ("/x", json!(1.5)),
+            ("/x", json!(over)),
+            ("/y", json!(under)),
+            ("/y", json!(true)),
+            ("/displays", json!([])),
+            ("/displays", json!({"x": 0})),
+            ("/displays", Value::Null),
+            ("/displays/0", json!([0, 0, 1920, 1080])),
+            ("/displays/0", json!({"x": 0, "y": 0, "width": 1920})),
+            ("/displays/0/x", json!("0")),
+            ("/displays/0/y", json!(over)),
+            ("/displays/0/width", json!(0)),
+            ("/displays/0/width", json!(-1920)),
+            ("/displays/0/height", json!(0)),
+            ("/displays/0/height", json!(i64::from(u32::MAX) + 1)),
+        ];
+        for (at, value) in cases {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(load(&bad), None, "{bad}");
+        }
     }
 
     #[test]
