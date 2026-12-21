@@ -81,13 +81,13 @@
 - 作業: 定数 `MAX_CACHE_NAME = 48` を根拠のコメント付きで足し、`cache_name` で置き換えた後に切る。文字の途中では切らない。`Repo::dir` のコメントに長さの決まりを書く
 - 完了条件: `cargo test -p rviewer-core gitrepo::` が全件 PASS。`test_repo_dir` は変更なしで通る
 
-### S4. テスト全件とレビュー  [ ] 未着手
+### S4. テスト全件とレビュー  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S3
 - 作業: fmt、clippy、`cargo test --workspace` を通し、`/code-review high main...feature/issue16-git-cache-name` の指摘を直すか、採らない理由を書く。直したら全件をやり直す
 - 完了条件: 全件 PASS、未対応の指摘が無い
 
-### S5. ドキュメント  [ ] 未着手
+### S5. ドキュメント  [x] 完了
 - 担当: メイン
 - 依存: S4
 - 対象: `README.md` の「設定とキャッシュの場所」(キャッシュの中の `git/` `files/` `html/` の説明の後)
@@ -96,7 +96,7 @@
   - git のキャッシュのフォルダ名は、リポジトリ名の先頭 48 文字までを使う。49 文字以上の名前のリポジトリは、この版にした後に初めて開くとき clone し直す。前のフォルダは `git/` に残り、消してよい
 - 完了条件: 記載が実装と一致している。CLAUDE.md と PRIVACY.md は、フォルダ名の形の記述が無く、保存する内容も変わらないので直さない
 
-### S6. PR 発行  [ ] 未着手
+### S6. PR 発行  [~] 実行中
 - 担当: メイン
 - 依存: S5
 - 作業: push して PR を作り、Ubuntu と Windows の CI を確かめる。結果と完了の記録を、マージの前に同じブランチに push する
@@ -122,6 +122,8 @@
 - 2026-12-21 S1: 最新の `main` (`c13ddb6`) から `feature/issue16-git-cache-name` を作った。
 - 2026-12-21 S2: 完了。修正前の Windows で、追加した 2 件だけが失敗した (clone のほうは `Filename too long`)。
 - 2026-12-21 S3: 完了。`gitrepo::` の 12 件が PASS。絵文字は UTF-16 で 2 文字分なので、途中で切らずに 47 文字で止まることがある。
+- 2026-12-21 S4: 完了。fmt、clippy、テスト全件 (369 + 72 件。`snapshots` だけ ignored) が Windows で通った。`/code-review` high の指摘は無し。この後に変えたコードは、コメントの改行だけ。
+- 2026-12-21 S5: 完了。README.md の「設定とキャッシュの場所」に、clone し直しになる場合と残る制限を書いた。
 
 ## 改訂履歴
 

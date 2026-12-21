@@ -202,7 +202,8 @@ fn fetched() -> &'static Mutex<HashSet<(PathBuf, String)>> {
 pub struct Repo {
     pub url: String,
     /// `<cache>/git/<repo名>-<sha1(url) の先頭 16 桁>`。repo 名の中の、フォルダ名に使えない文字は
-    /// `_` に置き換え、長さは `MAX_CACHE_NAME` までに切る。それで同じ名前になっても、元の URL のハッシュで別のフォルダになる。
+    /// `_` に置き換え、長さは `MAX_CACHE_NAME` までに切る。
+    /// それで同じ名前になっても、元の URL のハッシュで別のフォルダになる。
     pub dir: PathBuf,
 }
 
