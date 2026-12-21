@@ -136,10 +136,24 @@ pub fn repo_name(url: &str) -> String {
     if last.is_empty() { url } else { last }.to_owned()
 }
 
+/// キャッシュのフォルダ名に使う、リポジトリの名前の長さの上限 (UTF-16)。
+///
+/// Windows の git は 259 文字を超えるパスを扱えない。clone は `<フォルダ名>.part` の下に
+/// `objects/pack/pack-<40 桁>.promisor` (区切りを含めて 68 文字) を作るので、フォルダは 191 文字まで。
+/// パッケージ版 (MSIX) では `git\` までが 116 文字ほど (利用者のフォルダ名が 20 文字のとき) で、
+/// ハッシュの 17 文字と `.part` の 5 文字を引いた残りの 53 文字に、余裕を見た値。
+const MAX_CACHE_NAME: usize = 48;
+
 /// `repo_name` の値を、キャッシュのフォルダ名に使える形にする。制御文字と、Windows のファイル名に
-/// 使えない文字 (パスの区切りを含む) を `_` に置き換える。どちらの OS でも同じ。
+/// 使えない文字 (パスの区切りを含む) を `_` に置き換え、
+/// 先頭から `MAX_CACHE_NAME` までに切る。どちらの OS でも同じ。
 fn cache_name(name: &str) -> String {
+    let mut len = 0;
     name.chars()
+        .take_while(|c| {
+            len += c.len_utf16();
+            len <= MAX_CACHE_NAME
+        })
         .map(|c| match c {
             '\\' | '/' | ':' | '<' | '>' | '"' | '|' | '?' | '*' => '_',
             c if c.is_control() => '_',
@@ -188,7 +202,8 @@ fn fetched() -> &'static Mutex<HashSet<(PathBuf, String)>> {
 pub struct Repo {
     pub url: String,
     /// `<cache>/git/<repo名>-<sha1(url) の先頭 16 桁>`。repo 名の中の、フォルダ名に使えない文字は
-    /// `_` に置き換える。置き換えて同じ名前になっても、元の URL のハッシュで別のフォルダになる。
+    /// `_` に置き換え、長さは `MAX_CACHE_NAME` までに切る。
+    /// それで同じ名前になっても、元の URL のハッシュで別のフォルダになる。
     pub dir: PathBuf,
 }
 
@@ -479,6 +494,40 @@ mod tests {
         );
     }
 
+    /// フォルダ名からハッシュ (`-` と 16 桁) を除いた、名前の部分。
+    fn name_part(r: &Repo) -> String {
+        let name = r.dir.file_name().unwrap().to_str().unwrap();
+        name[..name.len() - 17].to_owned()
+    }
+
+    // 長い URL でも、フォルダ名は一定の長さに収まる。短い名前は変わらない。
+    #[test]
+    fn test_repo_dir_limits_length() {
+        let cache = Path::new("/c");
+        let deep = format!("file://C:\\{}", "work\\".repeat(60));
+        for url in [
+            deep.clone(),
+            format!("https://example.com/o/{}", "あ".repeat(100)),
+            format!("https://example.com/o/a{}", "😀".repeat(100)),
+        ] {
+            let name = name_part(&Repo::new(&url, cache));
+            let len = name.encode_utf16().count();
+            // 絵文字は UTF-16 で 2 文字分なので、途中で切らずに 47 で止まることがある。
+            assert!((47..=48).contains(&len), "{len}: {name}");
+        }
+        // 切って同じ名前になっても、別のフォルダになる。
+        let (a, b) = (
+            Repo::new(&format!("{deep}a"), cache),
+            Repo::new(&format!("{deep}b"), cache),
+        );
+        assert_eq!(name_part(&a), name_part(&b));
+        assert_ne!(a.dir, b.dir);
+
+        let url = |n: usize| format!("https://example.com/o/{}", "r".repeat(n));
+        assert_eq!(name_part(&Repo::new(&url(48), cache)), "r".repeat(48));
+        assert_eq!(name_part(&Repo::new(&url(49), cache)), "r".repeat(48));
+    }
+
     // ---- git を使うテスト (一時ディレクトリの file:// リポジトリ) ----
 
     fn have_git() -> bool {
@@ -515,11 +564,16 @@ mod tests {
     }
 
     fn origin() -> Option<Fixture> {
+        origin_in("work")
+    }
+
+    /// 一時ディレクトリの下の `dir` (1 つの名前) にリポジトリを作る。
+    fn origin_in(dir: &str) -> Option<Fixture> {
         if !have_git() {
             return None;
         }
         let tmp = tempfile::tempdir().unwrap();
-        let work = tmp.path().join("work");
+        let work = tmp.path().join(dir);
         fs::create_dir_all(work.join("docs/sub")).unwrap();
         git(&work, &["init", "-q", "-b", "main"]);
         fs::write(work.join("README.md"), "# hello\n").unwrap();
@@ -593,6 +647,18 @@ mod tests {
         assert_ne!(v.key(), fv.key());
         assert!(v.local_dir("").is_none());
         assert!(v.fetch("../x").is_err());
+    }
+
+    // Windows では URL 全体が名前になる。切らないと、git が `Filename too long` で clone に失敗する。
+    #[test]
+    fn test_clone_with_long_url() {
+        let Some(f) = origin_in(&"d".repeat(80)) else {
+            return;
+        };
+        let repo = Repo::new(&f.url, &crate::osdep::cache_dir(Os::Linux, &f.env));
+        let top = repo.ls_tree("main", "").unwrap();
+        assert!(top.contains(&("blob".to_owned(), "README.md".to_owned())));
+        assert_eq!(repo.cat_file("main", "README.md").unwrap(), b"# hello\n");
     }
 
     #[test]
