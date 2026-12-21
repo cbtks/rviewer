@@ -1,4 +1,4 @@
-# PR と main で、Ubuntu と Windows のビルドとテストを確かめる。
+# PR と main で、Ubuntu と Windows のビルドとテストを確かめ、Microsoft Store 向けの MSIX を作る。
 # RUSTFLAGS は設定しない。設定すると .cargo/config.toml の crt-static が効かなくなる。
 name: CI
 
@@ -51,6 +51,50 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: テスト
         run: cargo test --workspace
-      - name: リリース ビルド (Windows)
-        if: runner.os == 'Windows'
-        run: cargo build --release
+
+  # Microsoft Store 向けの MSIX (x64、署名なし) を作り、成果物として残す。Windows のリリース ビルドの確認も兼ねる。
+  # 提出は手で行う (packaging/msix/STORE.md)。
+  # 道具の版を上げるときは、SHA-256 も GitHub の Release のものに直す。
+  msix:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust (stable) を入れる
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: winapp CLI を入れる
+        uses: microsoft/setup-WinAppCli@9288bd0729bd3f71e2ed1b9eb247dc91470b824e # v0.3.0
+        with:
+          version: v0.8.0
+          sha256: 67a8e1d39421a5ef5309c7017327c6a70ea6215a0e56e47ec22a7e9ec3b914e6
+      - name: cargo-about を入れる
+        shell: bash
+        env:
+          VERSION: 0.9.3
+          SHA256: 9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02
+        run: |
+          name="cargo-about-$VERSION-x86_64-pc-windows-msvc"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o cargo-about.tar.gz \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256 *cargo-about.tar.gz" | sha256sum --check --strict
+          tar -xzf cargo-about.tar.gz
+          "./$name/cargo-about.exe" --version
+          cygpath -w "$PWD/$name" >> "$GITHUB_PATH"
+      - name: MSIX を作る
+        # package.ps1 は Windows PowerShell 5.1 で動かす
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\msix\package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rviewer-msix
+          path: target/dist/*.msix
+          if-no-files-found: error
+          retention-days: 30
