@@ -158,7 +158,7 @@
 - 2026-12-21 S1: 最新の `main` (`e96af10`) から `feature/issue9-ci-msix` を作った。
 - 2026-12-21 S2: `msix` ジョブを足した。cargo-about は Release の実行ファイルが手元で動いたので、コンパイルは要らない。手元の `package.ps1` が成功し、`ci.yml` は YAML として読めた。CI での動きは S8 で確かめる。
 - 2026-12-21 S7: 完了。fmt、clippy、テスト全件 (369 + 72 件。`snapshots` だけ ignored) が Windows で通った。`/code-review` high の指摘は無し。GitHub の実行のやり直しも 30 日までなので、成果物が消えた後は手元で作ると `STORE.md` に書いた。
-- 2026-12-22 S8: 完了。PR #24 の CI は `check` (Ubuntu 1 分 11 秒、Windows 2 分 37 秒) と `msix` (7 分 48 秒。キャッシュの無い初回) が 1 回目で成功。成果物の MSIX は、手元で作ったものと `Identity` とファイルの構成 (96 個) が同じで、中身の違いは exe と、それを記録する `AppxBlockMap.xml` だけ。exe は `VCRUNTIME140.dll` を要求しない。取り出した exe の `-V` が動いた。パッケージとしてのインストールは試していない。PR: https://github.com/cbtks/rviewer/pull/24
+- 2026-12-22 S8: 完了。PR #24 の CI は `check` (Ubuntu 1 分 11 秒、Windows 2 分 37 秒) と `msix` (7 分 48 秒。キャッシュの無い初回) が 1 回目で成功。成果物の MSIX は、手元で作ったものと `Identity` とファイルの構成 (96 個) が同じで、中身の違いは exe と、それを記録する `AppxBlockMap.xml` だけ。exe は `VCRUNTIME140.dll` を要求しない。取り出した exe に `-V` を付けると、終了コード 0 で終わった (出力はパイプでは受け取れず、見ていない)。画面の起動と、パッケージとしてのインストールは試していない。PR: https://github.com/cbtks/rviewer/pull/24
 
 ## 改訂履歴
 
