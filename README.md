@@ -375,7 +375,9 @@ packaging/msix/       Microsoft Store 向けのパッケージ (MSIX) のマニ�
 
 ### MSIX の作成 (Windows)
 
-Microsoft Store 向けのパッケージを、[winapp CLI](https://github.com/microsoft/winappCli) で作ります (0.8.0 で確かめています)。「自分でビルドする」の道具のほかに、winapp CLI と、依存ライブラリのライセンスの一覧を作る [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`。0.9.3 で確かめています) を入れます。
+Microsoft Store に出す MSIX は、CI (`.github/workflows/ci.yml` の `msix` ジョブ) が PR と `main` で作り、成果物 `rviewer-msix` として 30 日残します。提出の手順は [STORE.md](packaging/msix/STORE.md) にあります。
+
+手元でも、同じスクリプトで作れます。パッケージにするのは [winapp CLI](https://github.com/microsoft/winappCli) です (0.8.0 で確かめています)。「自分でビルドする」の道具のほかに、winapp CLI と、依存ライブラリのライセンスの一覧を作る [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`。0.9.3 で確かめています) を入れます。
 
 ```
 winget install --id Microsoft.WinAppCli -e

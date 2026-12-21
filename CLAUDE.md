@@ -17,7 +17,7 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - Windows に `make` が無いときは、`Makefile` の中の cargo コマンドを直接実行する。
 - 導入と削除: `make install` / `make uninstall`。sudo は使わない。`PREFIX` の既定は `~/.local`。試すときは `PREFIX=$(mktemp -d)` を渡す。
 - Windows でも `cargo test --workspace` の全件が通る。失敗があれば、新しい不具合として調べる。
-- CI (`.github/workflows/ci.yml`): PR と `main` への push で、Ubuntu と Windows の clippy とテスト、Ubuntu の fmt、Windows のリリース ビルドを確かめる。`RUSTFLAGS` は設定しない (`crt-static` が効かなくなる)。action はコミットで指定する。
+- CI (`.github/workflows/ci.yml`): PR と `main` への push で、Ubuntu と Windows の clippy とテスト、Ubuntu の fmt を確かめ、`msix` ジョブが `package.ps1` で MSIX を作る (Windows のリリース ビルドの確認を兼ねる。成果物 `rviewer-msix` は 30 日残り、Store への提出に使う)。winapp CLI と cargo-about の版は、`ci.yml` に SHA-256 と一緒に書いてある。上げるときは両方を直し、`package.ps1`、`README.md`、ここの版もそろえる。`RUSTFLAGS` は設定しない (`crt-static` が効かなくなる)。action はコミットで指定する。
 - sudo の要るコマンドは使わない。
 - 標準入力を待つコマンド (`cat` や対話シェル) を残さない。
 - debug ビルドは `[profile.dev] debug = 0` にしてある。外すと target が 7 GB を超える。

@@ -211,7 +211,20 @@ To exit, press Ctrl+Q.
 提出と公開は外部への公開なので、操作の直前に利用者が確認する。
 
 1. `main` で、`Cargo.toml` の版と `Package.appxmanifest` の `Version` を確かめる。2 回目からは、前に出したものより上げる。Revision は 0。
-2. `package.ps1` を実行し、`target\dist\rviewer_<版>.0_x64.msix` を作る。
+2. 提出する MSIX (`rviewer_<版>.0_x64.msix`) を、CI (`.github/workflows/ci.yml` の `msix` ジョブ) の成果物から取る。
+   - `main` の、出すコミットの CI を使う。PR の成果物は、マージする前のものなので使わない。
+   - 画面で取るとき: GitHub の「Actions」→「CI」で、そのコミットの `main` の実行を開き、「Artifacts」の `rviewer-msix` をダウンロードして展開する (サインインが要る)。
+   - `gh` で取るとき (PowerShell。今の `main` のもの。`target\store` に展開される):
+
+     ```
+     git switch main; git pull --ff-only
+     $sha = git rev-parse HEAD
+     $run = gh run list --workflow ci.yml --branch main --event push --commit $sha --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+     if ($run) { gh run download $run --name rviewer-msix --dir "target\store\$sha" } else { '成功した CI がありません。' }
+     ```
+
+   - 成果物は 30 日で消える。GitHub の実行のやり直しも 30 日までなので、消えていたら、手元で `package.ps1` を実行して `target\dist` に作る。
+   - ファイル名の版が、手順 1 で確かめた版と同じことを見る。
 3. (任意) Windows App Certification Kit で検査する。管理者権限が要る。
 4. Partner Center で rviewer の提出を作り、次を入れる。
    - 価格と使用可能状況: 無料。公開の範囲は、最初は「プライベート ユーザー」(Private audience)。入れてもらう人のグループ (既知のユーザー グループ) を作って選ぶ。グループには個人用の Microsoft アカウントのメール アドレスを登録する (職場や学校のアカウントは使えない)。**一度「パブリック ユーザー」で出すと、後の提出で「プライベート ユーザー」に戻せない。**
