@@ -65,7 +65,7 @@
 - 作業: `main` を最新にしてブランチを作り、`docs/issue/16/PLANS.md` (置いてあるが未コミット) をコミットする
 - 完了条件: 作業ブランチ上で `git status` がクリーン
 
-### S2. 失敗するテストの追加  [~] 実行中
+### S2. 失敗するテストの追加  [x] 完了
 - 担当: メイン
 - 依存: S1
 - 対象: `crates/rviewer-core/src/gitrepo.rs` の `tests`
@@ -74,7 +74,7 @@
   - `test_clone_with_long_url`: `origin()` を、作業フォルダの場所を渡せる形に分ける。パスが 130 文字ほどになる深い場所にリポジトリを作り、`file://` の URL で `ls_tree` と `cat_file` が成功することを確かめる
 - 完了条件: `cargo test -p rviewer-core gitrepo::` で、修正前の Windows では追加した 2 件だけが失敗し、clone のほうは `Filename too long` で失敗する (Linux では URL にパスがあるので、clone のほうは修正前でも通る)
 
-### S3. 修正  [ ] 未着手
+### S3. 修正  [x] 完了
 - 担当: メイン
 - 依存: S2
 - 対象: `crates/rviewer-core/src/gitrepo.rs`
@@ -120,6 +120,8 @@
 ## 進捗ログ
 
 - 2026-12-21 S1: 最新の `main` (`c13ddb6`) から `feature/issue16-git-cache-name` を作った。
+- 2026-12-21 S2: 完了。修正前の Windows で、追加した 2 件だけが失敗した (clone のほうは `Filename too long`)。
+- 2026-12-21 S3: 完了。`gitrepo::` の 12 件が PASS。絵文字は UTF-16 で 2 文字分なので、途中で切らずに 47 文字で止まることがある。
 
 ## 改訂履歴
 
