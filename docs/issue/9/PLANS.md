@@ -1,6 +1,6 @@
 # issue #9: CI で MSIX を作り、Store に提出する
 
-- 状態: 実行中 <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
+- 状態: 完了 (2026-12-22) <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
 - issue: https://github.com/cbtks/rviewer/issues/9
 - ブランチ: `feature/issue9-ci-msix`
 - 作成: 2026-12-21
@@ -124,7 +124,7 @@
   - fmt、clippy、`cargo test --workspace` を通し、`/code-review high main...feature/issue9-ci-msix` の指摘に対応する
 - 完了条件: 全件 PASS、未対応の指摘が無い。文書が workflow と一致している
 
-### S8. PR 発行と CI の確認  [~] 実行中
+### S8. PR 発行と CI の確認  [x] 完了
 - 担当: メイン
 - 依存: S7
 - 作業:
@@ -158,6 +158,7 @@
 - 2026-12-21 S1: 最新の `main` (`e96af10`) から `feature/issue9-ci-msix` を作った。
 - 2026-12-21 S2: `msix` ジョブを足した。cargo-about は Release の実行ファイルが手元で動いたので、コンパイルは要らない。手元の `package.ps1` が成功し、`ci.yml` は YAML として読めた。CI での動きは S8 で確かめる。
 - 2026-12-21 S7: 完了。fmt、clippy、テスト全件 (369 + 72 件。`snapshots` だけ ignored) が Windows で通った。`/code-review` high の指摘は無し。GitHub の実行のやり直しも 30 日までなので、成果物が消えた後は手元で作ると `STORE.md` に書いた。
+- 2026-12-22 S8: 完了。PR #24 の CI は `check` (Ubuntu 1 分 11 秒、Windows 2 分 37 秒) と `msix` (7 分 48 秒。キャッシュの無い初回) が 1 回目で成功。成果物の MSIX は、手元で作ったものと `Identity` とファイルの構成 (96 個) が同じで、中身の違いは exe と、それを記録する `AppxBlockMap.xml` だけ。exe は `VCRUNTIME140.dll` を要求しない。取り出した exe の `-V` が動いた。パッケージとしてのインストールは試していない。PR: https://github.com/cbtks/rviewer/pull/24
 
 ## 改訂履歴
 
