@@ -114,7 +114,7 @@
 
 ### S6. `store.yml` の作成  [-] 省略 (案 B のときだけの作業)
 
-### S7. ドキュメント、テスト全件、レビュー  [~] 実行中
+### S7. ドキュメント、テスト全件、レビュー  [x] 完了
 - 担当: メイン (`/code-review`)
 - 依存: S2
 - 作業:
@@ -124,7 +124,7 @@
   - fmt、clippy、`cargo test --workspace` を通し、`/code-review high main...feature/issue9-ci-msix` の指摘に対応する
 - 完了条件: 全件 PASS、未対応の指摘が無い。文書が workflow と一致している
 
-### S8. PR 発行と CI の確認  [ ] 未着手
+### S8. PR 発行と CI の確認  [~] 実行中
 - 担当: メイン
 - 依存: S7
 - 作業:
@@ -157,6 +157,7 @@
 
 - 2026-12-21 S1: 最新の `main` (`e96af10`) から `feature/issue9-ci-msix` を作った。
 - 2026-12-21 S2: `msix` ジョブを足した。cargo-about は Release の実行ファイルが手元で動いたので、コンパイルは要らない。手元の `package.ps1` が成功し、`ci.yml` は YAML として読めた。CI での動きは S8 で確かめる。
+- 2026-12-21 S7: 完了。fmt、clippy、テスト全件 (369 + 72 件。`snapshots` だけ ignored) が Windows で通った。`/code-review` high の指摘は無し。GitHub の実行のやり直しも 30 日までなので、成果物が消えた後は手元で作ると `STORE.md` に書いた。
 
 ## 改訂履歴
 
