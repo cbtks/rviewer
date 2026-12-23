@@ -1076,7 +1076,9 @@ mod tests {
         open_file_in(LIN, &env, &f, &p, &o).unwrap();
         let doc = browsed_html(&f, 1);
         assert!(doc.contains(&format!("src=\"{}\"", preview::path_to_file_uri(&m))));
-        assert!(!doc.contains(preview::MERMAID_CDN) && !doc.contains("xv-ln-on"));
+        assert!(!doc.contains(preview::MERMAID_CDN));
+        // 図の CSS は行番号のクラス名を含むので、body を見る
+        assert!(doc.contains("<body>\n") && !doc.contains("<span class=\"xv-ln\">"));
     }
 
     // Shift_JIS の Markdown も読める
