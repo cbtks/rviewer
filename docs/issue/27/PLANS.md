@@ -115,7 +115,7 @@ A + C の設計:
 - 作業: `main` を最新にして `feature/issue27-mermaid-size` を作り、この計画をコミットする (`issue #27 の計画を追加 (#27)`)
 - 完了条件: 作業ブランチ上で `git status` がクリーン
 
-### S2. 図を窓の幅まで広げる (A)  [~] 実行中
+### S2. 図を窓の幅まで広げる (A)  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/preview.rs`
@@ -126,7 +126,7 @@ A + C の設計:
   - テストを直し、足す: `safe_mermaid_nonce_cdn` を新しい初期化に合わせる。`mermaid_css_only_with_mermaid` (図のある文書だけに `MERMAID_CSS` が入る。行番号ありでは `LN_CSS` の後) と、`mermaid_script_has_no_closing_tag` (`MERMAID_JS` に `</script` と `<!--` が無い) を足す
 - 完了条件: `cargo test -p rviewer-core preview::` が全件 PASS。`css_matches_xviewer` と `csp_directives` は変更なしで通る。`make lint` が通る
 
-### S3. 図の拡大表示 (C)  [ ] 未着手
+### S3. 図の拡大表示 (C)  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
 - 対象: `crates/rviewer-core/src/preview.rs`
@@ -199,6 +199,7 @@ A + C の設計:
 ## 進捗ログ
 
 - 2026-12-23 S1: 最新の `main` (`6a76d08`) から `feature/issue27-mermaid-size` を作った。
+- 2026-12-23 S2: 完了。`preview::` の 83 件と `make lint` が通った。初期化の script の先頭を見ていた既存のテスト 5 件と、図のある文書でも出力全体に `xv-ln` が無いことを見ていた `line_numbers_off_is_unchanged` は、新しい script と CSS に合わせて直した (後者は本文だけを見る)。`mermaid.run` の無い古い版では、図は描くが、広げず、拡大表示も付けない。
 
 ## 改訂履歴
 
