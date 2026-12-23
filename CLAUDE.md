@@ -61,7 +61,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 - **外部コマンドに端末で入力させない。** ssh は `BatchMode=yes`、git は `GIT_TERMINAL_PROMPT=0`。Windows ではコンソール窓を出さないよう `CREATE_NO_WINDOW` を付ける (`proc::run`)。
 - **ホスト鍵は rviewer 専用の `known_hosts` (設定ディレクトリ) にだけ書く。** `~/.ssh/known_hosts` は書き換えない。パスワードはメモリ上にだけ持ち、保存しない。
 - git は作業ツリーを作らない。キャッシュに `--bare --filter=blob:none` の clone を置く。git は `git` コマンドを `std::process::Command` で呼ぶ。
-- **Markdown の HTML で実行してよい script は、rviewer が head に置く nonce 付きのもの (mermaid.js と初期化) だけ。** CSP の `script-src` は nonce で絞る。body の後に script を置かない。CSP と `<meta` / `<base` の置き換えを外すのは設定が `raw` のときだけ。
+- **Markdown の HTML で実行してよい script は、rviewer が head に置く nonce 付きのもの (mermaid.js と、初期化と図の拡大表示の `MERMAID_JS`) だけ。** CSP の `script-src` は nonce で絞る。body の後に script を置かない。CSP と `<meta` / `<base` の置き換えを外すのは設定が `raw` のときだけ。
 - リモートのファイルはキャッシュに元の名前で取り寄せてから開く。閲覧用で、書き戻しはしない。
 - 色は `appearance::palette()` の配色の表から引き、直接書かない。
 
@@ -145,7 +145,7 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` と `watch_display` を足した。記録は `errlog` へ |
 | `crates/rviewer/src/errlog.rs` | `crates/rmemo/src/errlog.rs` | 環境変数を `RVIEWER_DEBUG`、場所を `osdep::data_dir` にした。キーの記録を起動の段階などの `debug` に置き換えた。パニックのフックは元のフックも呼ぶ。時刻にミリ秒を付けた |
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
-| `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス) |
+| `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス)。大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示する (`MERMAID_CSS`、`MERMAID_JS`) |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
 | `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ |
 
