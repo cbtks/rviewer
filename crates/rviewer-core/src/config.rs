@@ -22,6 +22,9 @@ use crate::placement::WindowPosition;
 pub const MARKDOWN_HTML_MODES: [&str; 3] = ["text", "safe", "raw"];
 pub const DEFAULT_MARKDOWN_HTML: &str = "safe";
 
+/// テキストを開くコマンドの既定 (`memo_command` が無いか空のとき)。
+pub const DEFAULT_MEMO_COMMAND: &str = "xmemo";
+
 /// 正しい値の文字列はそのまま、それ以外 (無い、bool、数値、不明な文字列) は `"safe"` にする。
 pub fn normalize_markdown_html(value: Option<&Value>) -> &'static str {
     match value.and_then(Value::as_str) {
@@ -245,7 +248,7 @@ impl Config {
             show_hidden: false,
             markdown_line_numbers: true,
             markdown_html: DEFAULT_MARKDOWN_HTML.to_owned(),
-            memo_command: "memo".to_owned(),
+            memo_command: DEFAULT_MEMO_COMMAND.to_owned(),
             geometry: String::new(),
             window_position: None,
             sash: 0,
@@ -333,7 +336,7 @@ impl Config {
             .and_then(Value::as_bool)
             .unwrap_or(true);
         self.markdown_html = normalize_markdown_html(data.get("markdown_html")).to_owned();
-        self.memo_command = str_or(data.get("memo_command"), "memo");
+        self.memo_command = str_or(data.get("memo_command"), DEFAULT_MEMO_COMMAND);
         self.geometry = normalize_geometry(&str_or(data.get("geometry"), ""));
         self.window_position = data
             .get("window_position")
@@ -824,7 +827,7 @@ mod tests {
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["resources"][0]["type"], "local");
         assert_eq!(v["markdown_html"], "safe");
-        assert_eq!(v["memo_command"], "memo");
+        assert_eq!(v["memo_command"], "xmemo");
         assert_eq!(v["appearance"], "system");
         assert_eq!(v["sash"], 0);
         // 一時ファイルが残らない
@@ -869,6 +872,38 @@ mod tests {
     }
 
     #[test]
+    fn memo_command_defaults_to_xmemo() {
+        for data in [
+            json!({}),
+            json!({"memo_command": ""}),
+            json!({"memo_command": null}),
+        ] {
+            let iso = isolated();
+            write_config(&iso, &data.to_string());
+            let cfg = Config::at(LIN, &iso.env).load();
+            assert_eq!(cfg.memo_command, "xmemo", "{data}");
+        }
+    }
+
+    // 保存されている値は、前の版の既定の memo でも置き換えない
+    #[test]
+    fn saved_memo_command_is_kept() {
+        for cmd in [
+            "memo",
+            "memo --new {file}",
+            "gedit {file}",
+            "C:\\tools\\memo.exe",
+        ] {
+            let iso = isolated();
+            write_config(&iso, &json!({"memo_command": cmd}).to_string());
+            let cfg = Config::at(LIN, &iso.env).load();
+            assert_eq!(cfg.memo_command, cmd);
+            cfg.save().unwrap();
+            assert_eq!(Config::at(LIN, &iso.env).load().memo_command, cmd);
+        }
+    }
+
+    #[test]
     fn lenient_types() {
         let mut cfg = Config::new("/x");
         let w = cfg.apply_json(
@@ -888,7 +923,7 @@ mod tests {
         assert_eq!(cfg.locations["b"].path, "5");
         assert_eq!(cfg.locations["b"].branch, "");
         assert!(cfg.show_hidden);
-        assert_eq!(cfg.memo_command, "memo");
+        assert_eq!(cfg.memo_command, "xmemo");
         assert_eq!(cfg.geometry, "");
         assert_eq!(cfg.sash, 0);
         let mut cfg = Config::new("/x");

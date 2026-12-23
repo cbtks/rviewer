@@ -166,7 +166,7 @@ impl Backend for TestBackend {
     ) -> Result<OpenedWith, Failure> {
         view.fetch(rel)?;
         self.log.lock().unwrap().push(format!("open:{rel}"));
-        Ok(OpenedWith::Memo("memo".to_owned()))
+        Ok(OpenedWith::Memo("xmemo".to_owned()))
     }
     fn set_password(&self, res_id: &str, password: &str) {
         self.log
@@ -1059,7 +1059,7 @@ fn specific_progress_text_is_not_overwritten() {
     assert!(h.app.is_busy());
     assert_eq!(h.app.status().text, "a.txt を開いています...");
     h.pump();
-    assert_eq!(h.app.status().text, "a.txt を memo で開きました");
+    assert_eq!(h.app.status().text, "a.txt を xmemo で開きました");
 }
 
 #[test]
@@ -1243,7 +1243,7 @@ fn open_file_by_enter_double_click_and_menu() {
     h.key(KeyCode::Enter);
     assert!(h.app.is_busy());
     h.pump();
-    assert_eq!(h.app.status().text, "a.txt を memo で開きました");
+    assert_eq!(h.app.status().text, "a.txt を xmemo で開きました");
     assert!(!h.app.status().error);
     assert_eq!(h.backend.log(), ["open:a.txt"]);
 
@@ -1554,7 +1554,9 @@ fn menu_toggles_are_scheduled_and_resource_changes_are_immediate() {
 
     // 「テキストを開くコマンド」: 空は無視、入力はすぐ保存
     let u = h.input(Input::Command(Command::AskMemoCommand));
-    assert!(matches!(&u.requests[0], Request::AskMemoCommand { initial, .. } if initial == "memo"));
+    assert!(
+        matches!(&u.requests[0], Request::AskMemoCommand { initial, .. } if initial == "xmemo")
+    );
     assert!(!h.input(Input::MemoCommand("  ".into())).saved);
     let u = h.input(Input::MemoCommand(" gedit {file} ".into()));
     assert!(u.saved);

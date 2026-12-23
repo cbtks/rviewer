@@ -1,7 +1,7 @@
 //! ファイルを開く処理 (xviewer の opener.py の、Markdown の HTML 化を除いた部分)。
 //!
 //! - Markdown         → HTML にしてブラウザで開く (開けなければ関連付けアプリ)
-//! - その他のテキスト → memo コマンドへ渡す
+//! - その他のテキスト → テキストを開くコマンド (`memo_command`) へ渡す
 //! - テキスト以外     → 拡張子に関連付けられたアプリで開く
 //!
 //! 起動の部分は `Launcher` に分けてあり、テストでは何も起動しない偽物に差し替える。
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use encoding_rs::{EUC_JP, SHIFT_JIS};
 
+use crate::config;
 use crate::osdep::{self, Env, Os};
 use crate::preview::{self, HtmlMode, RenderOptions};
 use crate::proc::{self, BackendError};
@@ -317,7 +318,7 @@ fn split_windows(s: &str) -> Option<Vec<String>> {
 
 /// memo_command の文字列からコマンドを組み立てる。`{file}` を含む要素はそこを置き換え、無ければ末尾に足す。
 /// 分解は Linux が POSIX の shlex、Windows がクォートを外す形 (両方の OS の動きを `os` で選べる)。
-/// 空なら `memo`。引用符が閉じていなければ `BackendError`。
+/// 空なら `config::DEFAULT_MEMO_COMMAND`。引用符が閉じていなければ `BackendError`。
 pub fn build_memo_command(
     os: Os,
     template: &str,
@@ -338,9 +339,9 @@ pub fn build_memo_command(
         }),
     };
     let mut parts =
-        parts.ok_or_else(|| BackendError::new("memo コマンドの引用符が閉じていません"))?;
+        parts.ok_or_else(|| BackendError::new("テキストを開くコマンドの引用符が閉じていません"))?;
     if parts.is_empty() {
-        parts.push("memo".to_owned());
+        parts.push(config::DEFAULT_MEMO_COMMAND.to_owned());
     }
     let file = path.to_string_lossy();
     if parts.iter().any(|p| p.contains("{file}")) {
@@ -462,7 +463,7 @@ impl Launcher for SystemLauncher {
 pub enum OpenedWith {
     /// memo コマンド (コマンド名)。
     Memo(String),
-    /// メモ帳 (Windows で memo が無いとき)。
+    /// メモ帳 (Windows でテキストを開くコマンドが無いとき)。
     Notepad,
     /// 拡張子に関連付けられたアプリ。
     Associated,
@@ -503,7 +504,7 @@ pub struct OpenOptions {
 impl Default for OpenOptions {
     fn default() -> Self {
         OpenOptions {
-            memo_command: "memo".to_owned(),
+            memo_command: config::DEFAULT_MEMO_COMMAND.to_owned(),
             markdown_line_numbers: true,
             markdown_html: "safe".to_owned(),
             base_dir: None,
@@ -511,7 +512,7 @@ impl Default for OpenOptions {
     }
 }
 
-/// テキストを memo で開く。memo が無ければ、Windows はメモ帳、Linux は関連付けられたアプリで開く。
+/// テキストを `memo_command` のコマンドで開く。コマンドが無ければ、Windows はメモ帳、Linux は関連付けられたアプリで開く。
 pub fn send_to_memo(
     os: Os,
     launcher: &dyn Launcher,
@@ -606,7 +607,7 @@ pub fn open_file_with(
     open_file_in(os, &Env::from_process(), launcher, path, options)
 }
 
-/// 種類に応じて開く (Markdown → ブラウザ、テキスト → memo、それ以外 → 関連付けアプリ)。
+/// 種類に応じて開く (Markdown → ブラウザ、テキスト → `memo_command` のコマンド、それ以外 → 関連付けアプリ)。
 /// 何で開いたかを返す。
 pub fn open_file(path: &Path, options: &OpenOptions) -> Result<OpenedWith, BackendError> {
     let launcher = SystemLauncher::new();
@@ -754,8 +755,8 @@ mod tests {
     fn memo_command_build() {
         let p = Path::new("/t/a.txt");
         assert_eq!(
-            build_memo_command(LIN, "memo", p).unwrap(),
-            s(&["memo", "/t/a.txt"])
+            build_memo_command(LIN, "xmemo", p).unwrap(),
+            s(&["xmemo", "/t/a.txt"])
         );
         assert_eq!(
             build_memo_command(LIN, "ed -x {file} -y", p).unwrap(),
@@ -763,7 +764,7 @@ mod tests {
         );
         assert_eq!(
             build_memo_command(LIN, "  ", p).unwrap(),
-            s(&["memo", "/t/a.txt"])
+            s(&["xmemo", "/t/a.txt"])
         );
         assert_eq!(
             build_memo_command(LIN, "ed --f={file}", p).unwrap(),
@@ -796,7 +797,7 @@ mod tests {
         );
         assert_eq!(
             build_memo_command(WIN, "", p).unwrap(),
-            s(&["memo", "C:\\t\\a.txt"])
+            s(&["xmemo", "C:\\t\\a.txt"])
         );
         // 単引用符の語は引用符が残る (Python の posix=False と同じ)
         assert_eq!(
@@ -811,16 +812,34 @@ mod tests {
     fn open_text_goes_to_memo() {
         let t = tempfile::tempdir().unwrap();
         let p = mk(t.path(), "a.txt", b"x");
-        let f = Fake::with_cmd("memo");
+        let f = Fake::with_cmd("xmemo");
         let how = open_file_with(LIN, &f, &p, &OpenOptions::default()).unwrap();
-        assert_eq!(how, OpenedWith::Memo("memo".to_owned()));
-        assert_eq!(how.label(), "memo");
-        assert_eq!(how.status_text("a.txt"), "a.txt を memo で開きました");
+        assert_eq!(how, OpenedWith::Memo("xmemo".to_owned()));
+        assert_eq!(how.label(), "xmemo");
+        assert_eq!(how.status_text("a.txt"), "a.txt を xmemo で開きました");
         assert_eq!(
             *f.spawned.borrow(),
-            vec![vec!["memo".to_owned(), p.to_string_lossy().into_owned()]]
+            vec![vec!["xmemo".to_owned(), p.to_string_lossy().into_owned()]]
         );
         assert!(f.associated.borrow().is_empty());
+    }
+
+    #[test]
+    fn open_text_path_with_space_and_japanese() {
+        let t = tempfile::tempdir().unwrap();
+        let p = mk(t.path(), "メモ 1.txt", b"x");
+        for os in [LIN, WIN] {
+            let f = Fake::with_cmd("xmemo");
+            assert_eq!(
+                open_file_with(os, &f, &p, &OpenOptions::default()).unwrap(),
+                OpenedWith::Memo("xmemo".to_owned())
+            );
+            assert_eq!(
+                *f.spawned.borrow(),
+                vec![vec!["xmemo".to_owned(), p.to_string_lossy().into_owned()]]
+            );
+            assert!(f.associated.borrow().is_empty());
+        }
     }
 
     #[test]
@@ -889,7 +908,7 @@ mod tests {
     fn binary_goes_to_associated_app() {
         let t = tempfile::tempdir().unwrap();
         let p = mk(t.path(), "x.pdf", b"%PDF");
-        let f = Fake::with_cmd("memo");
+        let f = Fake::with_cmd("xmemo");
         let how = open_file_with(LIN, &f, &p, &OpenOptions::default()).unwrap();
         assert_eq!(how, OpenedWith::Associated);
         assert_eq!(*f.associated.borrow(), vec![p]);
@@ -900,7 +919,7 @@ mod tests {
     fn unknown_binary_content_goes_to_associated_app() {
         let t = tempfile::tempdir().unwrap();
         let p = mk(t.path(), "blob", b"\x00\x01\x02");
-        let f = Fake::with_cmd("memo");
+        let f = Fake::with_cmd("xmemo");
         assert_eq!(
             open_file_with(LIN, &f, &p, &OpenOptions::default()).unwrap(),
             OpenedWith::Associated
@@ -927,7 +946,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let env = iso_env(t.path());
         let p = mk(t.path(), "r.md", b"hi *there*");
-        let f = Fake::with_cmd("memo");
+        let f = Fake::with_cmd("xmemo");
         let how = open_file_in(LIN, &env, &f, &p, &OpenOptions::default()).unwrap();
         assert_eq!(how, OpenedWith::Browser);
         assert_eq!(how.status_text("r.md"), "r.md を ブラウザ で開きました");

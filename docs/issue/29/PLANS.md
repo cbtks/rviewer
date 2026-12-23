@@ -91,7 +91,7 @@ B での動き:
 - 作業: `main` を最新にして `feature/issue29-xmemo-default` を作り、この計画をコミットする (`issue #29 の計画を追加 (#29)`)
 - 完了条件: 作業ブランチ上で `git status` がクリーン
 
-### S2. 修正とテスト  [~] 実行中
+### S2. 修正とテスト  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/` の `config.rs`、`opener.rs`、`model/tests.rs`
@@ -107,13 +107,13 @@ B での動き:
   - コミットする (例: `テキストを開くコマンドの既定を xmemo にする (#29)`)
 - 完了条件: `cargo test -p rviewer-core` が全件 PASS、`make lint` が通る
 
-### S3. テスト全件  [ ] 未着手
+### S3. テスト全件  [x] 完了
 - 担当: メイン
 - 依存: S2
 - 作業: `make lint`、`make test`、`make check-windows`
 - 完了条件: すべて成功。`reconnect_gives_up_when_server_gone` だけが失敗したときは、既知の #21 かを単独の実行で確かめる
 
-### S4. レビュー  [ ] 未着手
+### S4. レビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S3
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
@@ -182,6 +182,8 @@ B での動き:
 ## 進捗ログ
 
 - 2026-12-24 S1: 最新の `main` (`5616f8a`) から `feature/issue29-xmemo-default` を作った。
+- 2026-12-24 S2: 完了。計画との食い違いは無し。`opener.rs` のコメントで、既定のコマンド名と読める「memo」4 か所も直した。
+- 2026-12-24 S3: 完了。`make lint`、`make test` (402 + 73 件。`snapshots` だけ ignored)、`make check-windows` が通った。
 
 ## 改訂履歴
 
