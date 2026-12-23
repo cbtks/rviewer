@@ -6,7 +6,8 @@
 //   mermaid の初期化の `if (window.mermaid)`、head の並びと viewport、`<base>` は `Option`、
 //   mermaid の場所は `data_dir()/mermaid.min.js`、CSS は xviewer の値)。
 // - 本文の幅より大きい Mermaid の図を、窓の幅まで広げる。図をクリック (か Enter、Space) すると
-//   拡大表示にする (`MERMAID_CSS`、`MERMAID_JS`)。
+//   拡大表示にする (`MERMAID_CSS`、`MERMAID_JS`)。これを rmemo に写したときの `MERMAID_JS` の修正 3 点を、
+//   rmemo のコミット 27a7b62 から取り込んだ。入れ子の図の除外と、クリックの揺れの無視は rviewer で足した。
 // - 出力先は `cache_dir/html/<sha1 の先頭 16 桁>/<stem>.html` (`preview_file`)。
 
 //! Markdown から HTML を作る。
@@ -156,8 +157,9 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
       link.removeAttributeNS("http://www.w3.org/1999/xlink", "href");
       link.removeAttribute("tabindex");
     }
-    // 図の中の文字の大きさや折り返しを、元の場所と同じにする。
-    const inherited = getComputedStyle(pre);
+    // 図の中の文字の大きさや折り返しを、元の場所と同じにする。Mermaid が svg に付ける書体と大きさを
+    // 打ち消さないように、pre ではなく svg の値を使う。
+    const inherited = getComputedStyle(svg);
     for (const name of ["color", "font-family", "font-size", "line-height", "text-align", "white-space"]) {
       copy.style.setProperty(name, inherited.getPropertyValue(name));
     }
@@ -200,8 +202,9 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
     };
     // (cx, cy) の下にある点を動かさずに拡大縮小する。
     const zoom = (factor, cx, cy) => {
-      moved = true;
       const next = Math.min(8, Math.max(min, scale * factor));
+      // 横向きのスワイプや、上限と下限での操作では、倍率は変わらない。
+      if (next !== scale) moved = true;
       x = cx - (cx - x) * next / scale;
       y = cy - (cy - y) * next / scale;
       scale = next;
@@ -243,6 +246,9 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
 
     // 押しているポインター。1 つなら移動、2 つ (2 本の指) なら間隔で拡大縮小もする。
     const points = new Map();
+    // 押した位置と、そこから動かし始めたか。クリックのときの数 px の揺れは、移動とみなさない。
+    let start = null;
+    let dragging = false;
     const middle = () => {
       const [a, b = a] = points.values();
       return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y)};
@@ -252,10 +258,16 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
       e.preventDefault();
       // 窓の外で離しても終わりが分かるようにする。
       dialog.setPointerCapture(e.pointerId);
+      if (points.size === 0) {
+        start = {x: e.clientX, y: e.clientY};
+        dragging = false;
+      }
       points.set(e.pointerId, {x: e.clientX, y: e.clientY});
     });
     dialog.addEventListener("pointermove", (e) => {
       if (!points.has(e.pointerId)) return;
+      if (!dragging && points.size === 1 && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 4) return;
+      dragging = true;
       const from = middle();
       points.set(e.pointerId, {x: e.clientX, y: e.clientY});
       const to = middle();
@@ -308,7 +320,10 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
   if (run) {
     addEventListener("load", async () => {
       try {
-        await mermaid.run({querySelector: "pre.mermaid"});
+        // 生の HTML で書いた図 (<div class="mermaid"> など) も描く。中に別の図を含む要素は、
+        // 中の図ごと原文とみなされて構文エラーになるので外す。
+        const nodes = [...document.querySelectorAll(".mermaid")].filter((e) => !e.querySelector(".mermaid"));
+        await mermaid.run({nodes});
       } catch (e) {
         // 構文エラーの図があると reject する。ほかの図は描けているので、続ける。
         console.error(e);
@@ -1936,8 +1951,23 @@ mod tests {
         assert!(MERMAID_JS.contains(
             "mermaid.initialize({startOnLoad: !run, theme: matchMedia(\"(prefers-color-scheme: dark)\").matches ? \"dark\" : \"default\"});"
         ));
-        assert!(MERMAID_JS.contains("mermaid.run({querySelector: \"pre.mermaid\"})"));
+        assert!(MERMAID_JS.contains("await mermaid.run({nodes});"));
         assert!(csp_of(&out).contains("script-src 'nonce-N1'"));
+    }
+
+    #[test]
+    fn mermaid_raw_html_div_kept() {
+        const DIV: &str = "<div class=\"mermaid\">\nC --> D\n</div>";
+        let text = format!("{MM}\n{DIV}\n");
+        for mode in [HtmlMode::Safe, HtmlMode::Raw] {
+            let out = rh(&text, &opts(mode));
+            assert!(body_of(&out).contains(DIV), "{mode:?}");
+            assert_eq!(count(&out, "<script"), 2, "{mode:?}");
+        }
+        let out = rh(&text, &opts(HtmlMode::Text));
+        assert!(body_of(&out).contains("&lt;div"));
+        assert!(!body_of(&out).contains("<div class=\"mermaid\">"));
+        assert_eq!(count(&out, "<script"), 2);
     }
 
     #[test]
