@@ -5,6 +5,7 @@
 // - xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP と `<meta` / `<base` の無効化、
 //   mermaid の初期化の `if (window.mermaid)`、head の並びと viewport、`<base>` は `Option`、
 //   mermaid の場所は `data_dir()/mermaid.min.js`、CSS は xviewer の値)。
+// - 本文の幅より大きい Mermaid の図を、窓の幅まで広げる (`MERMAID_CSS`、`MERMAID_JS`)。
 // - 出力先は `cache_dir/html/<sha1 の先頭 16 桁>/<stem>.html` (`preview_file`)。
 
 //! Markdown から HTML を作る。
@@ -77,6 +78,66 @@ body.xv-ln-on { padding-left: 4.5em; }
   .xv-ln { color: #666; }
 }
 "#;
+
+/// Mermaid の図があるときに、`CSS` (と `LN_CSS`) の後に足す。`MERMAID_JS` が `xv-mm` を付けた要素を、
+/// 本文の幅を超えて、図の本来の幅 (`--xv-nat`) か窓の幅の小さい方まで広げる。印刷では広げない。
+pub const MERMAID_CSS: &str = r#"
+/* --xv-gap は窓の左右に残す余白、1em はスクロールバーの分。左の margin で本文の中央に揃える */
+.xv-mm { --xv-gap: 1.5em; --xv-w: max(100%, min(100vw - 2 * var(--xv-gap) - 1em, var(--xv-nat)));
+         box-sizing: border-box; width: var(--xv-w); margin-left: calc((100% - var(--xv-w)) / 2); }
+/* 行番号の分の余白を空ける */
+body.xv-ln-on .xv-mm { --xv-gap: 4.5em; }
+@media print {
+  .xv-mm { width: 100%; margin-left: 0; }
+}
+"#;
+
+/// Mermaid の図があるときに、mermaid.js の後の `<script>` に入れる。図を描き、描けた図のうち
+/// 本文の直下 (行番号ありでは、直下の `xv-ln-block` の中) のものを `MERMAID_CSS` で広げる。
+/// 図の配色はブラウザの明暗 (prefers-color-scheme) に合わせる。本文の CSS と同じく、アプリの
+/// 「外観」とは連動しない。mermaid.js を読めない (オフラインなど) ときは何もせず、原文のまま表示する。
+pub const MERMAID_JS: &str = r#"if (window.mermaid) {
+  // mermaid.run のある版 (10 以降) では自分で呼んで描き終わりを待つ。無い版は描くのを任せ、広げない。
+  const run = typeof mermaid.run === "function";
+  mermaid.initialize({startOnLoad: !run, theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default"});
+
+  // 行番号ありでは、番号が図に付いて動くように、包んでいる div ごと広げる。
+  // リスト、引用、details などの中の図は広げない。
+  const widen = (svg) => {
+    const pre = svg.parentElement;
+    const parent = pre.parentElement;
+    let target = null;
+    if (parent.tagName === "BODY") {
+      target = pre;
+    } else if (parent.classList.contains("xv-ln-block") && parent.parentElement.tagName === "BODY") {
+      target = parent;
+    }
+    const width = svg.viewBox.baseVal?.width;
+    if (!target || !width) return;
+    const style = getComputedStyle(pre);
+    const natural = width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    target.style.setProperty("--xv-nat", natural + "px");
+    target.classList.add("xv-mm");
+  };
+
+  if (run) {
+    addEventListener("load", async () => {
+      try {
+        await mermaid.run({querySelector: "pre.mermaid"});
+      } catch (e) {
+        // 構文エラーの図があると reject する。ほかの図は描けているので、続ける。
+        console.error(e);
+      }
+      for (const svg of document.querySelectorAll("pre.mermaid > svg")) {
+        try {
+          widen(svg);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    });
+  }
+}"#;
 
 /// text と safe の head に置く CSP (xviewer の `CSP_TEMPLATE`)。`nonce` は base64url の文字だけ
 /// (`render_html` で検証する)。raw では置かない。
@@ -775,21 +836,19 @@ pub fn render_html(
             (Some(n), true) => format!(" nonce=\"{}\"", html_escape(n)),
             _ => String::new(),
         };
-        // 図の配色はブラウザの明暗 (prefers-color-scheme) に合わせる。本文の CSS と同じく、アプリの
-        // 「外観」とは連動しない。mermaid.js を読めない (オフラインなど) ときは何もせず、原文のまま表示する。
+        // 1 つ目で mermaid.js を読み、2 つ目で図を描く。
         script = format!(
-            "<script{attr} src=\"{}\"{sri}></script>\
-             <script{attr}>if (window.mermaid) mermaid.initialize({{startOnLoad: true, \
-             theme: matchMedia(\"(prefers-color-scheme: dark)\").matches \
-             ? \"dark\" : \"default\"}});</script>",
+            "<script{attr} src=\"{}\"{sri}></script><script{attr}>{MERMAID_JS}</script>",
             html_escape(src)
         );
     }
-    let css = if options.line_numbers {
-        format!("{CSS}{LN_CSS}")
-    } else {
-        CSS.to_owned()
-    };
+    let mut css = CSS.to_owned();
+    if options.line_numbers {
+        css.push_str(LN_CSS);
+    }
+    if found_mermaid {
+        css.push_str(MERMAID_CSS);
+    }
     let body_attr = if options.line_numbers {
         " class=\"xv-ln-on\""
     } else {
@@ -1201,7 +1260,9 @@ mod tests {
                     },
                 );
                 assert_eq!(a, b);
-                assert!(!a.contains("xv-ln"));
+                // 図の CSS と script は行番号のクラス名を含むので、本文と LN_CSS を見る
+                assert!(!body_of(&a).contains("xv-ln"));
+                assert!(!a.contains(LN_CSS));
                 assert!(a.contains("<body>\n"));
             }
         }
@@ -1684,10 +1745,35 @@ mod tests {
         assert!(out.contains(&format!(
             "<script nonce=\"N1\" src=\"{MERMAID_CDN}\" integrity=\"{MERMAID_CDN_INTEGRITY}\" crossorigin=\"anonymous\"></script>"
         )));
-        assert!(out.contains(
-            "<script nonce=\"N1\">if (window.mermaid) mermaid.initialize({startOnLoad: true, theme: matchMedia(\"(prefers-color-scheme: dark)\").matches ? \"dark\" : \"default\"});</script>"
+        assert!(out.contains(&format!("<script nonce=\"N1\">{MERMAID_JS}</script>")));
+        assert!(MERMAID_JS.starts_with("if (window.mermaid) {"));
+        assert!(MERMAID_JS.contains(
+            "mermaid.initialize({startOnLoad: !run, theme: matchMedia(\"(prefers-color-scheme: dark)\").matches ? \"dark\" : \"default\"});"
         ));
+        assert!(MERMAID_JS.contains("mermaid.run({querySelector: \"pre.mermaid\"})"));
         assert!(csp_of(&out).contains("script-src 'nonce-N1'"));
+    }
+
+    #[test]
+    fn mermaid_css_only_with_mermaid() {
+        for line_numbers in [false, true] {
+            let o = RenderOptions {
+                line_numbers,
+                ..opts(HtmlMode::Safe)
+            };
+            let ln_css = if line_numbers { LN_CSS } else { "" };
+            let out = rh(MM, &o);
+            assert!(out.contains(&format!("<style>{CSS}{ln_css}{MERMAID_CSS}</style>")));
+            let out = rh("x", &o);
+            assert!(out.contains(&format!("<style>{CSS}{ln_css}</style>")));
+        }
+    }
+
+    #[test]
+    fn mermaid_script_has_no_closing_tag() {
+        let js = MERMAID_JS.to_ascii_lowercase();
+        assert!(!js.contains("</script"));
+        assert!(!js.contains("<!--"));
     }
 
     #[test]
@@ -1718,7 +1804,7 @@ mod tests {
         };
         let out = rh(MM, &o);
         assert!(out.contains("<script nonce=\"N2\" src=\"file:///m.js\"></script>"));
-        assert!(out.contains("<script nonce=\"N2\">if (window.mermaid) mermaid.initialize"));
+        assert!(out.contains("<script nonce=\"N2\">if (window.mermaid) {"));
         assert!(!out.contains("integrity"));
     }
 
@@ -1764,7 +1850,7 @@ mod tests {
             "<base ",
             "Content-Security-Policy",
             "<script nonce=\"N\" src=",
-            "<script nonce=\"N\">if (window.mermaid) mermaid.initialize",
+            "<script nonce=\"N\">if (window.mermaid) {",
             "<meta name=\"viewport\"",
             "<title>",
             "<style>",
@@ -1933,7 +2019,7 @@ mod tests {
         };
         let out = rh(MM, &o);
         assert!(out.contains("<script src=\"file:///m.js\"></script>"));
-        assert!(out.contains("<script>if (window.mermaid) mermaid.initialize("));
+        assert!(out.contains("<script>if (window.mermaid) {"));
         assert!(!out.contains("nonce"));
     }
 
@@ -1946,7 +2032,7 @@ mod tests {
             "<meta charset=\"utf-8\">",
             "<base ",
             "<script src=",
-            "<script>if (window.mermaid) mermaid.initialize",
+            "<script>if (window.mermaid) {",
             "<meta name=\"viewport\"",
             "<title>",
             "<style>",
@@ -1960,7 +2046,7 @@ mod tests {
     fn mermaid_initialize_guarded() {
         for mode in [HtmlMode::Safe, HtmlMode::Text, HtmlMode::Raw] {
             let out = rh(MM, &opts(mode));
-            assert_eq!(count(&out, "if (window.mermaid) mermaid.initialize("), 1);
+            assert_eq!(count(&out, ">if (window.mermaid) {"), 1);
             // 守りの無い初期化が残っていない
             assert_eq!(count(&out, "mermaid.initialize("), 1);
         }
