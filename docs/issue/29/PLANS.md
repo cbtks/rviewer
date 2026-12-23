@@ -19,7 +19,7 @@
 
 ## 現状の調査結果
 
-行番号は `5616f8a` のもの。
+行番号は `c7b2323` のもの。
 
 - 既定値の `"memo"` は 4 か所に直接書いてある: `config.rs:248` (`Config::new`)、`config.rs:336` (`apply_json`。値が無いか空のとき)、`opener.rs:343` (`build_memo_command`。空のとき)、`opener.rs:506` (`OpenOptions::default`)。どちらも `crates/rviewer-core/src/` の下。
 - `Config::to_json` は `memo_command` を必ず書く。利用者が変えていなくても `"memo_command": "memo"` が残り、選んだ値と区別できない。xviewer の既定も `memo` で、`config.json` を写した場合も同じ。
@@ -182,7 +182,7 @@ B での動き:
 
 ## 進捗ログ
 
-- 2026-12-24 S1: 最新の `main` (`5616f8a`) から `feature/issue29-xmemo-default` を作った。
+- 2026-12-24 S1: 最新の `main` (`c7b2323`) から `feature/issue29-xmemo-default` を作った。
 - 2026-12-24 S2: 完了。計画との食い違いは無し。`opener.rs` のコメントで、既定のコマンド名と読める「memo」4 か所も直した。
 - 2026-12-24 S3: 完了。`make lint`、`make test` (402 + 73 件。`snapshots` だけ ignored)、`make check-windows` が通った。
 - 2026-12-24 S4: 完了。`/code-review` medium の指摘は 2 件。(1) 文書が `memo` のまま: S5 で直した。(2) `command_exists` がカレント ディレクトリのファイルも見る: 以前からの動きなので直さず、非スコープに書いた。

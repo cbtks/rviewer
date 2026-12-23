@@ -18,7 +18,7 @@
 
 ## 現状の調査結果
 
-行番号は `crates/rviewer-core/src/preview.rs` (`727511d`) のもの。原因はコードを読んで確かめた。ブラウザでの再現は S3 で行う。
+行番号は `crates/rviewer-core/src/preview.rs` (`03859e3`) のもの。原因はコードを読んで確かめた。ブラウザでの再現は S3 で行う。
 
 | # | 場所 | 原因 |
 |---|---|---|
@@ -90,7 +90,7 @@
 - 担当: general-purpose
 - 依存: S2
 - 作業:
-  - 作業用フォルダに、横長のフローチャート、シーケンス図、`<div class="mermaid">` の図を含む Markdown を作り、`render_html` で修正の前 (`727511d`) と後の HTML を作る。出力用のコードはコミットしない
+  - 作業用フォルダに、横長のフローチャート、シーケンス図、`<div class="mermaid">` の図を含む Markdown を作り、`render_html` で修正の前 (`03859e3`) と後の HTML を作る。出力用のコードはコミットしない
   - headless の Chrome と Firefox に本物の入力を送り、修正の前で 3 件が再現し、後で直ることを確かめる。プロファイルは一時フォルダに作り、利用者のものは使わない
     1. 本文の中の図と拡大表示の図で、文字の `font-family` と `font-size` (計算後の値) を比べる
     2. safe と raw で `<div class="mermaid">` の中に `svg` ができる。text では文字のまま
@@ -147,7 +147,7 @@
 
 ## 進捗ログ
 
-- 2026-12-23 S1: 最新の `main` (`727511d`) から `feature/issue30-mermaid-fixes` を作った。
+- 2026-12-23 S1: 最新の `main` (`03859e3`) から `feature/issue30-mermaid-fixes` を作った。
 - 2026-12-23 S2: 完了。`preview::` の 85 件と `make lint` が通った。rmemo の `MERMAID_JS` との差は名前だけ。
 - 2026-12-23 S4: 完了。S3 と並べて行った。`make lint`、`make test` (399 + 73 件。`snapshots` だけ ignored)、`make check-windows` が通った。
 - 2026-12-23 S3: 完了。headless の Chrome 159 と Firefox 162 で、3 件とも修正の前に再現し、後で直った (数値は両方で同じ)。(1) 本文の中の文字は 16px の trebuchet ms。拡大表示では、前はフローチャートが 14.4px に縮み、シーケンス図は 16px のまま等幅になっていた。後はどちらも本文と同じ。(2) safe と raw の `<div class="mermaid">` は、後だけ描かれる。text では文字のまま。(3) 横だけのホイールの後に 1200x800 から 800x600 にすると、前は倍率が 0.346 のままはみ出し、後は 0.231 で中央に来る。拡大した後では、倍率が保たれる。後の版で、クリック、Enter、ホイール、ドラッグ、`+` / `-` / `0`、Esc、「閉じる」が動いた。Chrome で CSP の違反は無し。窓の大きさは、ブラウザの表示領域の変更で試した。ピンチ、Space、行番号ありは見ていない。
