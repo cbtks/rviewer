@@ -17,7 +17,7 @@ Windows で Microsoft Store 版を使うときは、Rust などのビルドの�
 | Ubuntu のビルド用パッケージ | ビルド (下の「Ubuntu」) | Ubuntu でビルドするなら必須 |
 | git コマンド | git リポジトリの参照 | git を使うなら必須 (Windows は Git for Windows) |
 | ssh コマンド (OpenSSH) | SSH の `ssh` コマンド版 | 任意。SSH の既定はライブラリ版 (russh) で、`ssh` コマンドは要らない。`~/.ssh/config` に ProxyCommand があるホストと、`RVIEWER_SSH=openssh` のときだけ使う |
-| memo | テキスト ファイルを開くエディタ | 任意。無ければ Windows はメモ帳、Ubuntu は関連付けられたアプリ |
+| xmemo ([rmemo](https://github.com/cbtks/rmemo)) | テキスト ファイルを開くエディタ | 任意。Windows の Microsoft Store 版の xmemo は 1.1.0 から使える。無ければ Windows はメモ帳、Ubuntu は関連付けられたアプリ |
 | xdg-desktop-portal | 「参照...」のフォルダ選択 (Ubuntu) | 任意。GNOME なら入っている。無くても、フォルダは入力欄に直接書ける |
 | mingw-w64 (`gcc-mingw-w64-x86-64`) | Linux から Windows 向けにクロス ビルドするときと、`make check-windows` | 任意。リソース (アイコンとバージョン情報) の埋め込みに使う `windres` は、一緒に入る binutils にある |
 
@@ -178,7 +178,8 @@ make check-windows        # ビルドせずに、check と clippy だけを行�
   - 元の Markdown の行番号を、各ブロック (コードは各行) の左に出します。「表示」→「Markdown に行番号を付ける」で切り替えます (既定はオン、設定に保存。次に開いたときから反映)。
   - 相対パスの画像とリンクは、文書のフォルダが基準です (リモートのファイルはキャッシュに取り寄せたフォルダが基準)。
   - `mermaid` のコード ブロックは Mermaid の図として描きます。詳しくは「Markdown の HTML の扱い」を見てください。
-- その他のテキスト: `memo` に渡します。「設定」→「テキストを開くコマンド...」で変えられます (`{file}` がファイルのパスに置き換わり、無ければ末尾に付けます。既定は `memo`)。コマンドが見つからないときは、Windows はメモ帳、Ubuntu は関連付けられたアプリ (`xdg-open`) で開きます。
+- その他のテキスト: `xmemo` に渡します。「設定」→「テキストを開くコマンド...」で変えられます (`{file}` がファイルのパスに置き換わり、無ければ末尾に付けます。既定は `xmemo`)。コマンドが見つからないときは、Windows はメモ帳、Ubuntu は関連付けられたアプリ (`xdg-open`) で開きます。
+  - 以前の版の既定は `memo` でした。以前の版で設定を保存した環境では、更新しても `memo` のまま変わりません。xmemo で開くには、「テキストを開くコマンド...」で `xmemo` に変えてください。
   - テキストかどうかは、拡張子とファイル名で決め、分からないときは先頭を読んで判断します (BOM があればテキスト、NUL があればテキストでなく、UTF-8 / Shift_JIS (cp932) / EUC-JP で読めればテキスト)。
 - テキスト以外: 拡張子に関連付けられたアプリで開きます (Windows は ShellExecute、Ubuntu は `xdg-open`)。
 
@@ -283,7 +284,7 @@ Copy-Item "$env:APPDATA\rviewer\config.json" $dst
 | `show_hidden` | 隠しファイルを表示するか (既定 `false`) |
 | `markdown_line_numbers` | Markdown に行番号を付けるか (既定 `true`) |
 | `markdown_html` | `text` / `safe` / `raw` (既定 `safe`) |
-| `memo_command` | テキストを開くコマンド (既定 `memo`。`{file}` がファイルのパス) |
+| `memo_command` | テキストを開くコマンド (既定 `xmemo`。`{file}` がファイルのパス) |
 | `appearance` | `system` / `light` / `dark` (既定 `system`) |
 | `geometry` | ウィンドウの大きさ `幅x高さ` (論理 px。xviewer の `幅x高さ+X+Y` の位置は使わない) |
 | `window_position` | ウィンドウの位置 (`x`、`y`) と、そのときのディスプレイの位置と解像度 (`displays`)。どれも物理 px。xviewer には無い項目 |
@@ -359,6 +360,7 @@ Mermaid の図 (言語名 `mermaid` のコード ブロック。大文字小文�
 
 - Markdown の中の大きな Mermaid の図を、窓の幅まで広げます。クリックで拡大表示もできます。
 - ウィンドウの位置は、ディスプレイの構成が前回の終了時と同じときだけ戻します。Wayland では戻しません。xviewer の `config.json` を写したときは、大きさだけを引き継ぎます。
+- テキストを開くコマンドの既定は、`memo` でなく `xmemo` です。xviewer の `config.json` を写したときは、書かれているコマンド (変えていなければ `memo`) をそのまま使います。
 - メニューのチェックとラジオは、OS の印ではなく、ラベルの `✓` / `●` で表します。
 - 入力エラーは、別のダイアログでなく、追加・編集のダイアログの中に赤字で出ます。「rviewer について」も、別の窓でなく窓の中に出ます。
 - SSH のポートは、1 から 65535 の数字だけを受け付けます。
