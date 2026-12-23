@@ -114,7 +114,7 @@ dialog.xv-view > svg { position: absolute; }
 
 /// Mermaid の図があるときに、mermaid.js の後の `<script>` に入れる。図を描き、描けた図のうち
 /// 本文の直下 (行番号ありでは、直下の `xv-ln-block` の中) のものを `MERMAID_CSS` で広げる。
-/// 描けた図はどれも、クリックか Enter、Space で拡大表示にできる (ホイールと +、- で拡大縮小、
+/// 描けた図はどれも、クリックか Enter、Space で拡大表示にできる (ホイール、ピンチ、+、- で拡大縮小、
 /// ドラッグで移動、0 で元に戻す、Esc と「閉じる」で閉じる)。
 /// 図の配色はブラウザの明暗 (prefers-color-scheme) に合わせる。本文の CSS と同じく、アプリの
 /// 「外観」とは連動しない。mermaid.js を読めない (オフラインなど) ときは何もせず、原文のまま表示する。
@@ -176,6 +176,10 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
     let min = 0.05;
     let x = 0;
     let y = 0;
+    // 開いた (0 で戻した) 後に、利用者が拡大や移動をしたか。
+    let moved = false;
+    let width = 0;
+    let height = 0;
     const draw = () => {
       copy.style.width = box.width * scale + "px";
       copy.style.height = box.height * scale + "px";
@@ -184,15 +188,19 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
     };
     // 全体が収まる大きさで中央に置く。本来の大きさより大きくはしない。
     const reset = () => {
-      scale = Math.min(dialog.clientWidth / box.width, dialog.clientHeight / box.height, 1);
+      moved = false;
+      width = dialog.clientWidth;
+      height = dialog.clientHeight;
+      scale = Math.min(width / box.width, height / box.height, 1);
       // 全体を収める倍率が 5% より小さい大きな図では、そこまで縮められる。
       min = Math.min(0.05, scale);
-      x = (dialog.clientWidth - box.width * scale) / 2;
-      y = (dialog.clientHeight - box.height * scale) / 2;
+      x = (width - box.width * scale) / 2;
+      y = (height - box.height * scale) / 2;
       draw();
     };
     // (cx, cy) の下にある点を動かさずに拡大縮小する。
     const zoom = (factor, cx, cy) => {
+      moved = true;
       const next = Math.min(8, Math.max(min, scale * factor));
       x = cx - (cx - x) * next / scale;
       y = cy - (cy - y) * next / scale;
@@ -200,15 +208,30 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
       draw();
     };
 
-    // タッチパッドのピンチ (Ctrl+ホイール) もここに来る。
+    // 窓の大きさが変わったら、操作の前なら合わせ直し、後なら中央に見えていた所を中央に保つ。
+    const resize = () => {
+      if (!moved) return reset();
+      x += (dialog.clientWidth - width) / 2;
+      y += (dialog.clientHeight - height) / 2;
+      width = dialog.clientWidth;
+      height = dialog.clientHeight;
+      draw();
+    };
+
+    // タッチパッドのピンチは、値の小さい Ctrl+ホイールとして届く。指の動きに合うよう係数を大きくし、
+    // マウスの Ctrl+ホイールで跳ばないよう、1 回の量を抑える。
     dialog.addEventListener("wheel", (e) => {
       e.preventDefault();
       // deltaMode は 0 が px、1 が行、2 がページ。
       const unit = [1, 16, dialog.clientHeight][e.deltaMode];
-      zoom(Math.exp(-e.deltaY * unit * 0.0015), e.clientX, e.clientY);
+      const delta = e.deltaY * unit;
+      const amount = e.ctrlKey ? Math.max(-0.18, Math.min(0.18, delta * 0.01)) : delta * 0.0015;
+      zoom(Math.exp(-amount), e.clientX, e.clientY);
     }, {passive: false});
 
     dialog.addEventListener("keydown", (e) => {
+      // 図を開いた Enter や Space の押し続けで、「閉じる」が押されるのを止める。
+      if (e.repeat && (e.key === "Enter" || e.key === " ")) return e.preventDefault();
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const center = [dialog.clientWidth / 2, dialog.clientHeight / 2];
       if (e.key === "+" || e.key === "=") zoom(1.25, ...center);
@@ -218,27 +241,37 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
       e.preventDefault();
     });
 
-    let drag = null;
+    // 押しているポインター。1 つなら移動、2 つ (2 本の指) なら間隔で拡大縮小もする。
+    const points = new Map();
+    const middle = () => {
+      const [a, b = a] = points.values();
+      return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.hypot(a.x - b.x, a.y - b.y)};
+    };
     dialog.addEventListener("pointerdown", (e) => {
-      if (drag || e.button !== 0 || e.target === close) return;
+      if (points.size === 2 || e.button !== 0 || e.target === close) return;
       e.preventDefault();
       // 窓の外で離しても終わりが分かるようにする。
       dialog.setPointerCapture(e.pointerId);
-      drag = {id: e.pointerId, x: e.clientX - x, y: e.clientY - y};
+      points.set(e.pointerId, {x: e.clientX, y: e.clientY});
     });
     dialog.addEventListener("pointermove", (e) => {
-      if (drag?.id !== e.pointerId) return;
-      x = e.clientX - drag.x;
-      y = e.clientY - drag.y;
-      draw();
+      if (!points.has(e.pointerId)) return;
+      const from = middle();
+      points.set(e.pointerId, {x: e.clientX, y: e.clientY});
+      const to = middle();
+      moved = true;
+      x += to.x - from.x;
+      y += to.y - from.y;
+      if (from.gap > 0 && to.gap > 0) zoom(to.gap / from.gap, to.x, to.y);
+      else draw();
     });
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      dialog.addEventListener(type, (e) => {
-        if (drag?.id === e.pointerId) drag = null;
-      });
+      dialog.addEventListener(type, (e) => points.delete(e.pointerId));
     }
 
+    addEventListener("resize", resize);
     dialog.addEventListener("close", () => {
+      removeEventListener("resize", resize);
       dialog.remove();
       pre.focus({preventScroll: true});
     });
@@ -247,15 +280,16 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
     reset();
   };
 
-  // 図を、拡大表示を開くボタンにする。
+  // 図を、クリックと Enter、Space で拡大表示を開けるようにする。role は button にしない
+  // (読み上げで、図の中の文字とリンクが読めなくなる)。
   const zoomable = (svg) => {
     const pre = svg.parentElement;
     const box = svg.viewBox.baseVal;
     if (!box?.width || !box.height) return;
     pre.classList.add("xv-zoom");
     pre.setAttribute("tabindex", "0");
-    pre.setAttribute("role", "button");
-    pre.setAttribute("aria-label", "図を拡大表示");
+    pre.setAttribute("role", "group");
+    pre.setAttribute("aria-label", "図 (Enter で拡大表示)");
     pre.addEventListener("click", (e) => {
       // 図の中のリンクと、文字の選択を邪魔しない。
       if (e.button !== 0 || e.target.closest("a") || String(getSelection()) !== "") return;
