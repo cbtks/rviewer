@@ -145,7 +145,7 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `crates/rviewer/src/winos.rs` | `crates/rmemo/src/winos.rs` | `fit_frame_to_menu`、`apply_chrome`、`hwnd` に絞った。`attach_parent_console` と `watch_display` を足した。記録は `errlog` へ |
 | `crates/rviewer/src/errlog.rs` | `crates/rmemo/src/errlog.rs` | 環境変数を `RVIEWER_DEBUG`、場所を `osdep::data_dir` にした。キーの記録を起動の段階などの `debug` に置き換えた。パニックのフックは元のフックも呼ぶ。時刻にミリ秒を付けた |
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
-| `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス)。大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示する (`MERMAID_CSS`、`MERMAID_JS`) |
+| `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス)。大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示する (`MERMAID_CSS`、`MERMAID_JS`)。これを rmemo に写したときの `MERMAID_JS` の修正 3 点 (拡大表示の書体、生の HTML の図、窓の大きさへの合わせ直し) を、rmemo の `27a7b62` から取り込んだ。入れ子の図を描く対象から外すことと、クリックの揺れを移動とみなさないことは、rviewer だけの変更 |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
 | `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ |
 
