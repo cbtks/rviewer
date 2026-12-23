@@ -67,7 +67,7 @@
 - 作業: `main` を最新にして `feature/issue30-mermaid-fixes` を作り、この計画をコミットする (`issue #30 の計画を追加 (#30)`)
 - 完了条件: 作業ブランチ上で `git status` がクリーン
 
-### S2. 修正とテスト  [ ] 未着手
+### S2. 修正とテスト  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `crates/rviewer-core/src/preview.rs`
@@ -80,7 +80,7 @@
   - コミットする (例: `Mermaid の図の拡大表示の文字と、生の HTML の図を直す (#30)`)
 - 完了条件: `cargo test -p rviewer-core preview::` が全件 PASS、`make lint` が通る。rmemo の `MERMAID_JS` との差が名前だけになる
 
-### S3. ブラウザでの確認  [ ] 未着手
+### S3. ブラウザでの確認  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
 - 作業:
@@ -92,7 +92,7 @@
   - 修正の後で、拡大表示の操作 (ホイール、ドラッグ、`+` / `-` / `0`、Esc、「閉じる」) が今までどおり動くことと、Chrome で CSP の違反が無いことを確かめる
 - 完了条件: 全項目の結果 (1 は前後の数値) を進捗ログに書いた。問題があれば S2 に戻る
 
-### S4. テスト全件  [ ] 未着手
+### S4. テスト全件  [~] 実行中
 - 担当: メイン
 - 依存: S2 (S3 と並べて行ってよい)
 - 作業: `make lint`、`make test`、`make check-windows`
@@ -142,6 +142,7 @@
 ## 進捗ログ
 
 - 2026-12-23 S1: 最新の `main` (`727511d`) から `feature/issue30-mermaid-fixes` を作った。
+- 2026-12-23 S2: 完了。`preview::` の 85 件と `make lint` が通った。rmemo の `MERMAID_JS` との差は名前だけ。
 
 ## 改訂履歴
 

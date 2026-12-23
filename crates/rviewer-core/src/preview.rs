@@ -156,8 +156,9 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
       link.removeAttributeNS("http://www.w3.org/1999/xlink", "href");
       link.removeAttribute("tabindex");
     }
-    // 図の中の文字の大きさや折り返しを、元の場所と同じにする。
-    const inherited = getComputedStyle(pre);
+    // 図の中の文字の大きさや折り返しを、元の場所と同じにする。Mermaid が svg に付ける書体と大きさを
+    // 打ち消さないように、pre ではなく svg の値を使う。
+    const inherited = getComputedStyle(svg);
     for (const name of ["color", "font-family", "font-size", "line-height", "text-align", "white-space"]) {
       copy.style.setProperty(name, inherited.getPropertyValue(name));
     }
@@ -200,8 +201,9 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
     };
     // (cx, cy) の下にある点を動かさずに拡大縮小する。
     const zoom = (factor, cx, cy) => {
-      moved = true;
       const next = Math.min(8, Math.max(min, scale * factor));
+      // 横向きのスワイプや、上限と下限での操作では、倍率は変わらない。
+      if (next !== scale) moved = true;
       x = cx - (cx - x) * next / scale;
       y = cy - (cy - y) * next / scale;
       scale = next;
@@ -308,7 +310,8 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
   if (run) {
     addEventListener("load", async () => {
       try {
-        await mermaid.run({querySelector: "pre.mermaid"});
+        // 生の HTML で書いた図 (<div class="mermaid"> など) も描くように、対象は既定 (.mermaid) に任せる。
+        await mermaid.run();
       } catch (e) {
         // 構文エラーの図があると reject する。ほかの図は描けているので、続ける。
         console.error(e);
@@ -1936,8 +1939,23 @@ mod tests {
         assert!(MERMAID_JS.contains(
             "mermaid.initialize({startOnLoad: !run, theme: matchMedia(\"(prefers-color-scheme: dark)\").matches ? \"dark\" : \"default\"});"
         ));
-        assert!(MERMAID_JS.contains("mermaid.run({querySelector: \"pre.mermaid\"})"));
+        assert!(MERMAID_JS.contains("await mermaid.run();"));
         assert!(csp_of(&out).contains("script-src 'nonce-N1'"));
+    }
+
+    #[test]
+    fn mermaid_raw_html_div_kept() {
+        const DIV: &str = "<div class=\"mermaid\">\nC --> D\n</div>";
+        let text = format!("{MM}\n{DIV}\n");
+        for mode in [HtmlMode::Safe, HtmlMode::Raw] {
+            let out = rh(&text, &opts(mode));
+            assert!(body_of(&out).contains(DIV), "{mode:?}");
+            assert_eq!(count(&out, "<script"), 2, "{mode:?}");
+        }
+        let out = rh(&text, &opts(HtmlMode::Text));
+        assert!(body_of(&out).contains("&lt;div"));
+        assert!(!body_of(&out).contains("<div class=\"mermaid\">"));
+        assert_eq!(count(&out, "<script"), 2);
     }
 
     #[test]
