@@ -1,6 +1,6 @@
 # issue #29: テキスト ファイルを開くコマンドの既定を xmemo に変更する (Windows、Ubuntu)
 
-- 状態: 実行中 <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
+- 状態: 完了 (2026-12-24) <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
 - issue: https://github.com/cbtks/rviewer/issues/29
 - ブランチ: `feature/issue29-xmemo-default`
 - 作成: 2026-12-24
@@ -154,7 +154,7 @@ B での動き:
 - ⏸ 利用者確認: コミットの一覧と PR の本文案を示し、push (S8 の後の完了の記録を含む) と PR 作成の承認を得る
 - 完了条件: CI が通り、PR の URL を記録した
 
-### S8. Windows 11 の実機での確認  [ ] 未着手 (xmemo の認定待ち)
+### S8. Windows 11 の実機での確認  [x] 完了
 - 担当: 利用者 (手順はメインが示す)
 - 依存: S7 (ブランチを実機で取り込むため、push の後、マージの前に行う)
 - 作業: `RVIEWER_DIR` を一時フォルダに向けて `cargo run -p rviewer` で起動し、次を確かめる
@@ -190,6 +190,7 @@ B での動き:
 - 2026-12-24 S6: 完了。利用者が Ubuntu (Wayland) の実機で 1〜5 を確かめ、すべて期待どおりだった。4 は `gedit` が無いので `gnome-text-editor {file}` で確かめた。
 - 2026-12-24 S7: 完了。https://github.com/cbtks/rviewer/pull/32 を作った。CI は、1 回目に Ubuntu で `reconnect_gives_up_when_server_gone` だけが失敗した (既知の #21 と同じ行、同じメッセージ)。失敗したジョブを再実行し、すべて通った。
 - 2026-12-24 S8: 保留。xmemo 1.1.0 が Microsoft Store の認定中で、まだ確かめられない。認定が終わって確認が済むまで、PR #32 はマージしない (利用者が決定)。
+- 2026-12-24 S8: 完了。xmemo 1.1.0 が Microsoft Store で公開された後に、利用者が Windows 11 の実機で確かめ、問題は無かった。任意の 3 (パッケージ版の rviewer) を行ったかは聞いていない。
 
 ## 改訂履歴
 
