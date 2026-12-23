@@ -175,7 +175,7 @@ A. Local folder (no additional software needed)
 1. Press Ctrl+N (or menu "ファイル" (File) > "リソースを追加..." (Add resource)).
 2. Keep "ローカル ディレクトリ" (Local directory) selected, click "参照..." (Browse), choose any folder, and click "OK".
 3. Select the new item in the list on the left. The file tree appears on the right.
-4. Double-click a text file. It opens in Notepad (unless a command named "memo" is installed).
+4. Double-click a text file. It opens in Notepad (unless a command named "xmemo" is installed).
 
 B. git repository (needs Git for Windows: https://gitforwindows.org/ and an Internet connection)
 1. Press Ctrl+N, select "git リポジトリ" (git repository), enter https://github.com/cbtks/rviewer.git as the URL, and click "OK". This is a public repository.

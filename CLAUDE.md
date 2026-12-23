@@ -80,7 +80,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
 | `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ | あり |
 | `gitrepo` | URL の判定、`Repo` (ls-remote、bare の部分 clone、fetch、ls-tree、cat-file) | あり |
-| `opener` | テキストの判定、memo、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
+| `opener` | テキストの判定、テキストを開くコマンド (既定は `xmemo`)、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
 | `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
 | `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、同期に呼ぶための `remote::hub`、testkit | あり (rmemo から写した。`hub` は rviewer で作った) |
 | `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend`、ダイアログの入力の検証 (`form`) | あり |
