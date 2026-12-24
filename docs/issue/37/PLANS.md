@@ -152,7 +152,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
   - コミットする (`SSH のファイルの場所と先頭だけを返せるようにする (#37)`)
 - 完了条件: `cargo test -p rviewer-core` が全件 PASS、`make lint` が通る
 
-### S3. 起動時の判定  [~] 実行中
+### S3. 起動時の判定  [x] 完了
 - 担当: general-purpose
 - 依存: S2
 - 対象: 新しい `xmemo.rs`、`lib.rs`、`opener.rs`、`Cargo.toml`
@@ -173,7 +173,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
   - コミットする (`xmemo が /ssh: に対応しているかを調べる (#37)`)
 - 完了条件: `cargo test -p rviewer-core` が全件 PASS、`make lint` と `make check-windows` が通る
 
-### S4. xmemo への受け渡し  [ ] 未着手
+### S4. xmemo への受け渡し  [~] 実行中
 - 担当: general-purpose
 - 依存: S3
 - 対象: `opener.rs`、`model/job.rs`、`remote/hub_tests.rs`、`crates/rviewer/src/main.rs`
@@ -284,6 +284,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
 
 - 2026-12-25 S1: 最新の `main` (`893b400`) から `feature/issue37-xmemo-remote` を作った。
 - 2026-12-25 S2: 完了。計画との食い違いは無し。`cargo test -p rviewer-core` 412 件と `make lint` が通った。ホストに空白か制御文字があるときは、`None` でなくエラーになる (一覧や取り寄せと同じ)。
+- 2026-12-25 S3: 完了。`cargo test -p rviewer-core` 417 件、`make lint`、`make check-windows` が通った。エイリアスのデータは、知られている版 (3) のときだけ読む。並びは公式の文書に無いので、S10 で確かめる。開発者モードで登録した xmemo はリンク先のパスに版が入らない見込みで、未対応とみなす。
 
 ## 改訂履歴
 

@@ -316,14 +316,10 @@ fn split_windows(s: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// memo_command の文字列からコマンドを組み立てる。`{file}` を含む要素はそこを置き換え、無ければ末尾に足す。
+/// memo_command の文字列をコマンドと引数に分解する (`{file}` はそのまま)。
 /// 分解は Linux が POSIX の shlex、Windows がクォートを外す形 (両方の OS の動きを `os` で選べる)。
-/// 空なら `config::DEFAULT_MEMO_COMMAND`。引用符が閉じていなければ `BackendError`。
-pub fn build_memo_command(
-    os: Os,
-    template: &str,
-    path: &Path,
-) -> Result<Vec<String>, BackendError> {
+/// 空なら `config::DEFAULT_MEMO_COMMAND` だけ。引用符が閉じていなければ `BackendError`。
+pub(crate) fn split_memo_command(os: Os, template: &str) -> Result<Vec<String>, BackendError> {
     let parts = match os {
         Os::Linux => split_posix(template),
         Os::Windows => split_windows(template).map(|v| {
@@ -343,6 +339,17 @@ pub fn build_memo_command(
     if parts.is_empty() {
         parts.push(config::DEFAULT_MEMO_COMMAND.to_owned());
     }
+    Ok(parts)
+}
+
+/// memo_command の文字列からコマンドを組み立てる。`{file}` を含む要素はそこを置き換え、無ければ末尾に足す。
+/// 分解は `split_memo_command`。
+pub fn build_memo_command(
+    os: Os,
+    template: &str,
+    path: &Path,
+) -> Result<Vec<String>, BackendError> {
+    let mut parts = split_memo_command(os, template)?;
     let file = path.to_string_lossy();
     if parts.iter().any(|p| p.contains("{file}")) {
         Ok(parts
@@ -401,8 +408,9 @@ fn is_executable_file(p: &Path) -> bool {
     }
 }
 
-/// PATH からコマンドを探す (shutil.which 相当)。Windows は PATHEXT も試す。
-fn which(os: Os, cmd: &str) -> bool {
+/// PATH からコマンドを探し、見つけたパスを返す (shutil.which 相当)。区切りを含むコマンドは PATH を見ない。
+/// Windows は PATHEXT も試し、拡張子を付けて見つかったときは、付けた後のパスを返す。
+pub(crate) fn find_command(os: Os, cmd: &str) -> Option<PathBuf> {
     let exts: Vec<String> = if os == Os::Windows {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned())
@@ -412,24 +420,24 @@ fn which(os: Os, cmd: &str) -> bool {
     } else {
         Vec::new()
     };
-    let candidates = |base: PathBuf| -> bool {
-        is_executable_file(&base)
-            || exts
-                .iter()
-                .any(|e| is_executable_file(&PathBuf::from(format!("{}{}", base.display(), e))))
+    let candidates = |base: PathBuf| -> Option<PathBuf> {
+        if is_executable_file(&base) {
+            return Some(base);
+        }
+        exts.iter()
+            .map(|e| PathBuf::from(format!("{}{}", base.display(), e)))
+            .find(|p| is_executable_file(p))
     };
     if cmd.contains('/') || (os == Os::Windows && cmd.contains('\\')) {
         return candidates(PathBuf::from(cmd));
     }
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|d| candidates(d.join(cmd)))
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).find_map(|d| candidates(d.join(cmd)))
 }
 
 impl Launcher for SystemLauncher {
     fn command_exists(&self, cmd: &str) -> bool {
-        which(self.os, cmd) || Path::new(cmd).is_file()
+        find_command(self.os, cmd).is_some() || Path::new(cmd).is_file()
     }
 
     fn spawn(&self, cmd: &[String]) -> Result<(), BackendError> {
