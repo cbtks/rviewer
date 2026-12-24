@@ -48,12 +48,12 @@
 - 作業: `main` を最新にして `release/1.1.1` を作り、`docs/issue/34/PLANS.md` をコミットする。
 - 完了条件: 作業ブランチにいて、未コミットは既存の `.msix` だけ。
 
-### S2. 版を上げる [ ] 未着手
+### S2. 版を上げる [x] 完了
 - 担当: メイン (3 行の変更なので、サブエージェントは使わない) / 依存: S1
 - 作業: `Cargo.toml` を `1.1.1`、`Package.appxmanifest` を `1.1.1.0` にし、`cargo update --workspace --offline` で `Cargo.lock` に反映する。
 - 完了条件: `Cargo.lock` の差分が `rviewer` と `rviewer-core` の版の 2 行だけ。`cargo metadata --locked --no-deps` が成功する。
 
-### S3. 確認 [ ] 未着手
+### S3. 確認 [x] 完了
 - 担当: メイン / 依存: S2
 - 作業: `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` を実行する。
 - 作業: `cargo build --release -p rviewer` の exe の、ファイルの版と製品の版を見る。
@@ -125,6 +125,8 @@
 ## 進捗ログ
 
 - 2026-12-24 S1: `main` (`df6acdf`) から `release/1.1.1` を作り、計画をコミットした。
+- 2026-12-24 S2: 版を `1.1.1` / `1.1.1.0` にした。`Cargo.lock` の変更は 2 つの crate の版だけ。
+- 2026-12-24 S3: Windows 11 で fmt、clippy、テストの全件 (rviewer-core 376 件、rviewer 72 件、ignored 1 件) が通った。リリース ビルドの exe の版は、ファイルと製品のどちらも `1.1.1`。
 
 ## 改訂履歴
 
