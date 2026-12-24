@@ -49,6 +49,17 @@ rviewer は閲覧用です。SSH や git のファイルは手元に写しを取
 オープンソース (MIT License) です。利用状況の送信や広告はありません。
 ```
 
+### このバージョンの最新情報
+
+1.1.1 の文。Store で公開した前の版 (1.0.0) からの変更を書いてある。版を出すたびに、英語の "What's new in this version" と一緒に書き直す。文字数の制限は提出時に確認する。
+
+```
+・ウィンドウの位置を終了時に保存し、次の起動で戻すようにしました。
+・Markdown の大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示できるようにしました。
+・テキストを開くコマンドの既定を xmemo に変えました。以前の版で保存した設定は変わりません。
+・設定の保存、git リポジトリの取得、画面の表示の不具合を直しました。
+```
+
 ### 機能 (1 つ 200 文字、20 個まで)
 
 - ローカル、SSH、git リポジトリを、ひとつの一覧で管理
@@ -56,6 +67,7 @@ rviewer は閲覧用です。SSH や git のファイルは手元に写しを取
 - SSH の鍵、ssh-agent、パスワードでの認証と、踏み台 (ProxyJump) に対応
 - 未知の SSH ホスト鍵は、指紋を表示して確認
 - Markdown をブラウザで表示 (行番号、Mermaid の図に対応)
+- 大きな Mermaid の図を、クリックで拡大表示
 - テキストを開くコマンドを変更可能
 - 最後に見ていたフォルダを、登録した場所ごとに記憶
 - キーボードだけでツリーを操作
@@ -112,6 +124,17 @@ Please note
 rviewer is open source (MIT License). It has no usage reporting and no advertising.
 ```
 
+### What's new in this version
+
+1.1.1 の文。日本語の「このバージョンの最新情報」と同じ内容にする。
+
+```
+- The window position is now saved on exit and restored at the next start.
+- Large Mermaid diagrams in Markdown now expand to the window width, and you can click them to enlarge.
+- The default command for text files is now xmemo. Settings saved by earlier versions are not changed.
+- Fixed problems with saving settings, fetching git repositories, and drawing the window.
+```
+
 ### Features
 
 - Manage local folders, SSH hosts, and git repositories in one list
@@ -119,6 +142,7 @@ rviewer is open source (MIT License). It has no usage reporting and no advertisi
 - SSH authentication with keys, ssh-agent, or passwords, and support for jump hosts (ProxyJump)
 - Shows the fingerprint of unknown SSH host keys for confirmation
 - View Markdown in your browser, with line numbers and Mermaid diagrams
+- Click a large Mermaid diagram to enlarge it
 - Choose the command that opens text files
 - Remembers the last folder you viewed in each place
 - Browse the trees with the keyboard alone
@@ -144,26 +168,18 @@ rviewer is open source (MIT License). It has no usage reporting and no advertisi
 
 ## 制限付きの capability (`runFullTrust`) の理由
 
+入力欄に収まるように短くしてある (前の約 620 文字の英文は、長すぎて入力できなかった)。
+
 日本語 (控え):
 
 ```
-rviewer は、Win32 のデスクトップ アプリ (Rust 製) を MSIX にしたものです。次のために runFullTrust を使います。
-1. 利用者が登録した任意のローカル フォルダを一覧にし、ファイルを開く。
-2. git リポジトリを読むために、利用者が入れた git コマンドを起動する。SSH の設定で ProxyCommand を使うときは ssh コマンドを起動する。
-3. 利用者の ~/.ssh の設定と鍵を読み、OpenSSH の ssh-agent (名前付きパイプ) を使って SSH で接続する。
-4. 選んだファイルを、利用者が設定したコマンド、メモ帳、ブラウザ、関連付けられたアプリで開く。
-管理者権限は要求しません。サービスやドライバーは入れません。
+rviewer は Win32 のデスクトップ アプリです。利用者が登録した任意のローカル フォルダを一覧にしてファイルを開き、利用者の git と ssh のコマンドを起動し、~/.ssh を読み、ssh-agent を使って SSH で接続し、ファイルをほかのアプリで開きます。管理者権限、サービス、ドライバーは使いません。
 ```
 
 英語 (提出に使う):
 
 ```
-rviewer is a Win32 desktop app (written in Rust) packaged as MSIX. It needs runFullTrust to:
-1. List arbitrary local folders that the user registers, and open files in them.
-2. Run the git command installed by the user to read git repositories, and the ssh command when the user's SSH settings use ProxyCommand.
-3. Read the user's SSH settings and keys in ~/.ssh, and use the OpenSSH agent (named pipe) to connect over SSH.
-4. Open the selected file with the command set by the user, Notepad, the browser, or the associated app.
-The app does not request administrator rights and does not install any services or drivers.
+rviewer is a Win32 desktop app. It lists and opens files in any local folder the user adds, runs the user's git and ssh commands, reads ~/.ssh and uses ssh-agent to connect over SSH, and opens files in other apps. No admin rights, services or drivers.
 ```
 
 ## 審査担当者向けの注記 (Notes for certification)
@@ -231,7 +247,7 @@ To exit, press Ctrl+Q.
    - プロパティ: カテゴリ、プライバシー ポリシーの URL、Web サイト、サポートの連絡先。
    - 年齢区分: 質問票に、実際の機能のとおりに答える。
    - パッケージ: 手順 2 の `.msix`。
-   - 掲載: 日本語と、追加の言語として英語。上の文とスクリーンショット。
+   - 掲載: 日本語と、追加の言語として英語。上の文とスクリーンショット。「このバージョンの最新情報」は、出す版の内容に書き直してから入れる。
    - 提出のオプション: `runFullTrust` の理由と、審査担当者向けの注記。
 5. 認定を通ったら、プライベート ユーザー用のリンクから入れて確かめる: スタート メニューのアイコンと起動、ピン留め、リモートのファイルと Markdown を外部のアプリで開くこと、アンインストール。手元で `package.ps1 -Run` の登録が残っていれば、先に外す。
 6. 問題が無ければ、公開の範囲を「パブリック ユーザー」に変えた提出を作る。もう一度認定を受けることがある。
