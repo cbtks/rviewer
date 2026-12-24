@@ -168,7 +168,7 @@ rviewer is open source (MIT License). It has no usage reporting and no advertisi
 
 ## 制限付きの capability (`runFullTrust`) の理由
 
-入力欄に収まるように短くしてある (前の約 620 文字の英文は、長すぎて入力できなかった)。
+入力欄に収まるように短くしてある。約 250 文字の今の英文は、1.1.1 の提出で収まった。前の約 620 文字の英文は、424〜528 文字目のどこかで切れたので、上限は 500 文字と思われる (推定。文書では確かめていない)。
 
 日本語 (控え):
 
