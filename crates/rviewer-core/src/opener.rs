@@ -141,7 +141,7 @@ const BINARY_EXTS: &[&str] = &[
 ];
 
 /// 中身を見て判断するときに読む先頭のバイト数。
-const SNIFF_LEN: usize = 8192;
+pub(crate) const SNIFF_LEN: usize = 8192;
 
 /// 小文字にした拡張子 (`.` 付き)。無ければ空。
 fn suffix_lower(name: &str) -> String {
@@ -162,18 +162,22 @@ pub fn is_markdown(name: &str) -> bool {
     MARKDOWN_EXTS.contains(&suffix_lower(name).as_str())
 }
 
-/// テキストか。拡張子と名前で判断し、分からなければ先頭を読んで判断する。読めなければ false。
-pub fn is_text_file(path: &Path) -> bool {
-    let name = file_name_of(path);
-    let suffix = suffix_lower(&name);
+/// 拡張子と名前だけで決めた、テキストかどうか。決まらなければ (中身を見る必要があれば) None。
+pub fn text_by_name(name: &str) -> Option<bool> {
+    let suffix = suffix_lower(name);
     if TEXT_EXTS.contains(&suffix.as_str())
         || MARKDOWN_EXTS.contains(&suffix.as_str())
         || TEXT_NAMES.contains(&name.to_lowercase().as_str())
     {
-        return true;
+        return Some(true);
     }
-    if BINARY_EXTS.contains(&suffix.as_str()) {
-        return false;
+    BINARY_EXTS.contains(&suffix.as_str()).then_some(false)
+}
+
+/// テキストか。拡張子と名前で判断し、分からなければ先頭を読んで判断する。読めなければ false。
+pub fn is_text_file(path: &Path) -> bool {
+    if let Some(text) = text_by_name(&file_name_of(path)) {
+        return text;
     }
     let Ok(f) = std::fs::File::open(path) else {
         return false;
@@ -543,6 +547,22 @@ pub fn send_to_memo(
     Ok(OpenedWith::Associated)
 }
 
+/// サーバー上の場所 (`/ssh:...`) を `memo_command` のコマンドに渡す。コマンドは xmemo であること
+/// (呼び出し側が確かめる)。コマンドが無ければ、何も起動せずに None (写しを開く流れに進む)。
+pub fn send_location_to_memo(
+    os: Os,
+    launcher: &dyn Launcher,
+    location: &str,
+    template: &str,
+) -> Result<Option<OpenedWith>, BackendError> {
+    let cmd = build_memo_command(os, template, Path::new(location))?;
+    if !launcher.command_exists(&cmd[0]) {
+        return Ok(None);
+    }
+    launcher.spawn(&cmd)?;
+    Ok(Some(OpenedWith::Memo(cmd[0].clone())))
+}
+
 /// Markdown を HTML にしてキャッシュに書き、ブラウザで開く (xviewer の `open_markdown`)。
 /// 書き先は `cache_dir/html/<sha1(path)[:16]>/<stem>.html`。ブラウザで開けなければ関連付けアプリで開く。
 /// 書いた HTML のパスを返す。
@@ -747,6 +767,35 @@ mod tests {
         let (eucjp, _, _) = EUC_JP.encode("ｱ日本語のテキスト");
         assert_eq!(decode_text(&eucjp), "ｱ日本語のテキスト");
         assert_eq!(decode_text(b"\xff\xffa"), "\u{fffd}\u{fffd}a");
+    }
+
+    #[test]
+    fn text_by_name_cases() {
+        assert_eq!(text_by_name("a.txt"), Some(true));
+        assert_eq!(text_by_name("Makefile"), Some(true));
+        assert_eq!(text_by_name("a.png"), Some(false));
+        assert_eq!(text_by_name("data"), None);
+        assert_eq!(text_by_name("a.xyz"), None);
+    }
+
+    #[test]
+    fn send_location_to_memo_builds_the_command() {
+        let loc = "/ssh:user@test#22:/home/user/メモ 1.txt";
+        for os in [LIN, WIN] {
+            let f = Fake::with_cmd("xmemo");
+            let how = send_location_to_memo(os, &f, loc, "xmemo").unwrap();
+            assert_eq!(how, Some(OpenedWith::Memo("xmemo".to_owned())));
+            send_location_to_memo(os, &f, loc, "xmemo {file} -x").unwrap();
+            assert_eq!(
+                *f.spawned.borrow(),
+                vec![s(&["xmemo", loc]), s(&["xmemo", loc, "-x"])]
+            );
+            // コマンドが無ければ、何も起動しない
+            let f = Fake::default();
+            assert_eq!(send_location_to_memo(os, &f, loc, "xmemo").unwrap(), None);
+            assert!(f.spawned.borrow().is_empty());
+            assert!(f.associated.borrow().is_empty());
+        }
     }
 
     // test_is_markdown

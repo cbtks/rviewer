@@ -7,7 +7,7 @@
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::backends::{self, Entry, View};
 use crate::config::Resource;
@@ -94,7 +94,8 @@ pub trait Backend: Send + Sync {
     fn branches(&self, url: &str) -> Result<Vec<String>, BackendError>;
     /// git の取得済みの印を捨てて、ブランチを取り直す (F5)。
     fn refresh_git(&self, url: &str, branch: &str) -> Result<(), BackendError>;
-    /// ファイルをキャッシュに取り寄せ、種類に応じて開く。`options.base_dir` は呼ばれる側で決める。
+    /// ファイルをキャッシュに取り寄せ、種類に応じて開く。SSH のテキストは、xmemo が対応していれば、
+    /// 取り寄せずに場所を渡す。`options.base_dir` は呼ばれる側で決める。
     fn open_file(
         &self,
         view: &dyn View,
@@ -111,11 +112,28 @@ pub trait Backend: Send + Sync {
     fn close_all(&self);
 }
 
+/// テキストを開くコマンドが、引数の `/ssh:` に対応しているかの判定。調べるのは 1 回だけ。
+struct SshProbe {
+    /// 調べたコマンド (`memo_command`)。開くときのコマンドが違えば、対応していないとみなす。
+    memo_command: String,
+    probe: Box<dyn Fn() -> bool + Send + Sync>,
+    result: OnceLock<bool>,
+}
+
+impl SshProbe {
+    /// 判定の結果。まだ調べていなければ調べる。ほかのスレッドが調べている間は、終わるのを待つ。
+    fn supported(&self) -> bool {
+        *self.result.get_or_init(|| (self.probe)())
+    }
+}
+
 /// 実際の `Backend`。
 pub struct SystemBackend {
     os: Os,
     env: Env,
     launcher: Arc<dyn Launcher + Send + Sync>,
+    /// 無ければ、SSH の場所は渡さない。
+    ssh_probe: Option<Arc<SshProbe>>,
 }
 
 impl SystemBackend {
@@ -125,12 +143,82 @@ impl SystemBackend {
             os: Os::current(),
             env: Env::from_process(),
             launcher: Arc::new(SystemLauncher::new()),
+            ssh_probe: None,
         }
     }
 
     /// OS、環境、起動の部分を指定する (テスト用)。
     pub fn with(os: Os, env: Env, launcher: Arc<dyn Launcher + Send + Sync>) -> Self {
-        SystemBackend { os, env, launcher }
+        SystemBackend {
+            os,
+            env,
+            launcher,
+            ssh_probe: None,
+        }
+    }
+
+    /// `memo_command` が `/ssh:` に対応しているかを調べる関数を設定する (`xmemo::supports_ssh`)。
+    pub fn with_ssh_probe(
+        mut self,
+        memo_command: impl Into<String>,
+        probe: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.ssh_probe = Some(Arc::new(SshProbe {
+            memo_command: memo_command.into(),
+            probe: Box::new(probe),
+            result: OnceLock::new(),
+        }));
+        self
+    }
+
+    /// 判定を別スレッドで始める (起動を待たせない)。
+    pub fn start_ssh_probe(&self) {
+        let Some(probe) = self.ssh_probe.clone() else {
+            return;
+        };
+        // スレッドを作れなければ、最初に開くときに調べる。
+        let _ = std::thread::Builder::new().spawn(move || {
+            probe.supported();
+        });
+    }
+
+    /// SSH のテキストを、取り寄せずに場所 (`/ssh:...`) で xmemo に渡す。
+    /// 渡さないもの (写しを開くもの) は None。通信の要らない条件から先に確かめる。
+    fn open_location(
+        &self,
+        view: &dyn View,
+        rel: &str,
+        options: &OpenOptions,
+    ) -> Result<Option<OpenedWith>, Failure> {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        let by_name = opener::text_by_name(name);
+        if opener::is_markdown(name) || by_name == Some(false) {
+            return Ok(None);
+        }
+        let supported = self
+            .ssh_probe
+            .as_ref()
+            .is_some_and(|p| p.memo_command == options.memo_command && p.supported());
+        if !supported {
+            return Ok(None);
+        }
+        // コマンドが無いのに、通信しない。
+        let cmd = opener::split_memo_command(self.os, &options.memo_command)?;
+        if !self.launcher.command_exists(&cmd[0]) {
+            return Ok(None);
+        }
+        let Some(location) = view.remote_location(rel)? else {
+            return Ok(None);
+        };
+        if by_name.is_none() && !opener::looks_like_text(&view.read_head(rel, opener::SNIFF_LEN)?) {
+            return Ok(None);
+        }
+        Ok(opener::send_location_to_memo(
+            self.os,
+            self.launcher.as_ref(),
+            &location,
+            &options.memo_command,
+        )?)
     }
 
     fn repo(&self, url: &str) -> Repo {
@@ -167,6 +255,9 @@ impl Backend for SystemBackend {
         rel: &str,
         options: &OpenOptions,
     ) -> Result<OpenedWith, Failure> {
+        if let Some(how) = self.open_location(view, rel, options)? {
+            return Ok(how);
+        }
         let path: PathBuf = view.fetch(rel)?;
         let mut options = options.clone();
         options.base_dir = view.local_dir(crate::model::files::parent_dir(rel));

@@ -5,7 +5,8 @@
 
 use std::fs as lfs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use super::hub::Hub;
@@ -13,8 +14,10 @@ use super::testkit::{PASSWORD, SftpEnv};
 use super::*;
 use crate::backends::{self, SshImpl, SshLibView, View};
 use crate::config::{Resource, ResourceType};
+use crate::model::{Backend, SystemBackend};
+use crate::opener::{Launcher, OpenOptions, OpenedWith};
 use crate::osdep::Os;
-use crate::proc::{Failure, Interaction};
+use crate::proc::{BackendError, Failure, Interaction};
 
 struct T {
     env: SftpEnv,
@@ -754,4 +757,262 @@ fn bad_host_name_is_a_backend_error() {
         panic!()
     };
     assert!(e.0.contains("ホスト名が不正です"), "{e}");
+}
+
+// ---- xmemo への受け渡し (#37) ----
+
+/// 何も起動せず、呼び出しを覚えるだけの Launcher。
+#[derive(Default)]
+struct Calls {
+    existing: Vec<&'static str>,
+    spawned: Mutex<Vec<Vec<String>>>,
+    associated: Mutex<Vec<std::path::PathBuf>>,
+    browser: Mutex<Vec<String>>,
+}
+
+impl Calls {
+    fn new(existing: &[&'static str]) -> Arc<Calls> {
+        Arc::new(Calls {
+            existing: existing.to_vec(),
+            ..Default::default()
+        })
+    }
+    fn spawned(&self) -> Vec<Vec<String>> {
+        std::mem::take(&mut self.spawned.lock().unwrap())
+    }
+    fn associated(&self) -> Vec<std::path::PathBuf> {
+        std::mem::take(&mut self.associated.lock().unwrap())
+    }
+}
+
+impl Launcher for Calls {
+    fn command_exists(&self, cmd: &str) -> bool {
+        self.existing.contains(&cmd)
+    }
+    fn spawn(&self, cmd: &[String]) -> Result<(), BackendError> {
+        self.spawned.lock().unwrap().push(cmd.to_vec());
+        Ok(())
+    }
+    fn open_associated(&self, path: &Path) -> Result<(), BackendError> {
+        self.associated.lock().unwrap().push(path.to_path_buf());
+        Ok(())
+    }
+    fn open_browser(&self, url: &str) -> Result<(), BackendError> {
+        self.browser.lock().unwrap().push(url.to_owned());
+        Ok(())
+    }
+}
+
+impl T {
+    /// 判定の設定が無い `SystemBackend`。キャッシュとデータは一時フォルダの下。
+    fn backend(&self, calls: &Arc<Calls>) -> SystemBackend {
+        let env = self
+            .env
+            .env()
+            .with("RVIEWER_DIR", self.cache.path().to_str().unwrap());
+        SystemBackend::with(Os::Linux, env, calls.clone())
+    }
+    /// `xmemo` を調べて、結果が `supported` の `SystemBackend` と、調べた回数。
+    fn probed(&self, calls: &Arc<Calls>, supported: bool) -> (SystemBackend, Arc<AtomicUsize>) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let c = count.clone();
+        let backend = self.backend(calls).with_ssh_probe("xmemo", move || {
+            c.fetch_add(1, Ordering::SeqCst);
+            supported
+        });
+        (backend, count)
+    }
+    fn files(&self) -> std::path::PathBuf {
+        backends::files_dir(self.cache.path(), &["ssh", &self.res.id])
+    }
+}
+
+/// 写しを取り寄せて、そのパスを xmemo に渡したことを確かめる。
+fn assert_copy_spawned(t: &T, calls: &Calls, command: &str, name: &str) {
+    let spawned = calls.spawned();
+    assert_eq!(spawned.len(), 1, "{spawned:?}");
+    assert_eq!(spawned[0][0], command);
+    let path = Path::new(&spawned[0][1]);
+    assert!(path.starts_with(t.files()), "{}", path.display());
+    assert_eq!(path.file_name().unwrap(), name);
+    assert!(path.is_file());
+}
+
+fn location_of(name: &str) -> Vec<Vec<String>> {
+    vec![vec![
+        "xmemo".to_owned(),
+        format!("/ssh:test:/home/user/w/{name}"),
+    ]]
+}
+
+#[test]
+fn open_text_passes_the_location_without_fetching() {
+    let t = T::new();
+    lfs::write(t.work().join("a.txt"), "a").unwrap();
+    lfs::write(t.work().join("noext"), "テキスト\n").unwrap();
+    let calls = Calls::new(&["xmemo"]);
+    let (b, _) = t.probed(&calls, true);
+    for name in ["a.txt", "noext"] {
+        let how = b
+            .open_file(&t.view(), name, &OpenOptions::default())
+            .unwrap();
+        assert_eq!(how, OpenedWith::Memo("xmemo".to_owned()), "{name}");
+        assert_eq!(calls.spawned(), location_of(name));
+    }
+    assert!(calls.associated().is_empty());
+    assert!(!t.cache.path().join("files").exists());
+}
+
+#[test]
+fn open_other_kinds_fetch_as_before() {
+    let t = T::new();
+    for (name, data) in [
+        ("blob", &b"\x00\x01"[..]),
+        ("a.png", b"png"),
+        ("a.md", b"# a"),
+    ] {
+        lfs::write(t.work().join(name), data).unwrap();
+    }
+    let calls = Calls::new(&["xmemo"]);
+    let (b, _) = t.probed(&calls, true);
+    for name in ["blob", "a.png"] {
+        let how = b
+            .open_file(&t.view(), name, &OpenOptions::default())
+            .unwrap();
+        assert_eq!(how, OpenedWith::Associated, "{name}");
+        let paths = calls.associated();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].starts_with(t.files()));
+        assert_eq!(paths[0].file_name().unwrap(), name);
+    }
+    let how = b
+        .open_file(&t.view(), "a.md", &OpenOptions::default())
+        .unwrap();
+    assert_eq!(how, OpenedWith::Browser);
+    assert_eq!(calls.browser.lock().unwrap().len(), 1);
+    assert!(calls.spawned().is_empty());
+}
+
+#[test]
+fn open_text_uses_the_copy_when_the_location_is_not_usable() {
+    let t = T::new();
+    lfs::write(t.work().join("a.txt"), "a").unwrap();
+    let calls = Calls::new(&["xmemo"]);
+    let open = |b: &SystemBackend, view: &SshLibView| {
+        let how = b.open_file(view, "a.txt", &OpenOptions::default()).unwrap();
+        assert_eq!(how, OpenedWith::Memo("xmemo".to_owned()));
+        assert_copy_spawned(&t, &calls, "xmemo", "a.txt");
+    };
+    // 未対応
+    open(&t.probed(&calls, false).0, &t.view());
+    // 判定の設定が無い
+    open(&t.backend(&calls), &t.view());
+    // パスに `..` がある
+    let mut r = t.res.clone();
+    r.path = "/home/user/w/../w".into();
+    open(&t.probed(&calls, true).0, &t.view_of(&r));
+}
+
+#[test]
+fn open_text_without_xmemo_uses_the_associated_app() {
+    let t = T::new();
+    lfs::write(t.work().join("a.txt"), "a").unwrap();
+    let calls = Calls::new(&[]);
+    let (b, _) = t.probed(&calls, true);
+    let how = b
+        .open_file(&t.view(), "a.txt", &OpenOptions::default())
+        .unwrap();
+    assert_eq!(how, OpenedWith::Associated);
+    let paths = calls.associated();
+    assert_eq!(paths.len(), 1);
+    assert!(paths[0].starts_with(t.files()) && paths[0].is_file());
+    assert!(calls.spawned().is_empty());
+}
+
+#[test]
+fn open_text_asks_for_the_password_and_retries() {
+    let t = T::password_only();
+    lfs::write(t.work().join("a.txt"), "a").unwrap();
+    lfs::write(t.work().join("noext"), "a").unwrap();
+    let calls = Calls::new(&["xmemo"]);
+    let (b, _) = t.probed(&calls, true);
+    for name in ["a.txt", "noext"] {
+        t.hub.drop_resource(&t.res.id);
+        let Err(Failure::Interaction(i)) = b.open_file(&t.view(), name, &OpenOptions::default())
+        else {
+            panic!("{name}")
+        };
+        assert_eq!(i, Interaction::NeedPassword { retry: false });
+        assert!(calls.spawned().is_empty());
+        t.hub.set_password(&t.res.id, PASSWORD);
+        b.open_file(&t.view(), name, &OpenOptions::default())
+            .unwrap();
+        assert_eq!(calls.spawned(), location_of(name));
+    }
+    assert!(!t.cache.path().join("files").exists());
+}
+
+#[test]
+fn ssh_probe_runs_only_once() {
+    let t = Arc::new(T::new());
+    let calls = Calls::new(&["xmemo"]);
+    // 起動時の判定だけで呼ばれ、何度開いても呼び直さない
+    let (tx, rx) = mpsc::channel();
+    let b = t.backend(&calls).with_ssh_probe("xmemo", move || {
+        tx.send(()).unwrap();
+        true
+    });
+    b.start_ssh_probe();
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    for _ in 0..3 {
+        b.open_file(&t.view(), "a.txt", &OpenOptions::default())
+            .unwrap();
+        assert_eq!(calls.spawned(), location_of("a.txt"));
+    }
+    assert!(rx.try_recv().is_err());
+    // 判定と同時に開いても 1 回だけ。開く側は、判定が終わるのを待って場所を渡す
+    let count = Arc::new(AtomicUsize::new(0));
+    let c = count.clone();
+    let b = Arc::new(t.backend(&calls).with_ssh_probe("xmemo", move || {
+        c.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        true
+    }));
+    b.start_ssh_probe();
+    let hs: Vec<_> = (0..8)
+        .map(|_| {
+            let (t, b) = (t.clone(), b.clone());
+            std::thread::spawn(move || {
+                b.open_file(&t.view(), "a.txt", &OpenOptions::default())
+                    .unwrap();
+            })
+        })
+        .collect();
+    for h in hs {
+        h.join().unwrap();
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.spawned(), vec![location_of("a.txt").remove(0); 8]);
+}
+
+#[test]
+fn another_command_gets_the_copy_and_is_not_probed() {
+    let t = T::new();
+    lfs::write(t.work().join("a.txt"), "a").unwrap();
+    let calls = Calls::new(&["xmemo", "gedit"]);
+    let (b, count) = t.probed(&calls, true);
+    let other = OpenOptions {
+        memo_command: "gedit {file}".to_owned(),
+        ..Default::default()
+    };
+    b.open_file(&t.view(), "a.txt", &other).unwrap();
+    assert_copy_spawned(&t, &calls, "gedit", "a.txt");
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    // 調べたコマンドに戻せば、場所を渡す
+    b.open_file(&t.view(), "a.txt", &OpenOptions::default())
+        .unwrap();
+    assert_eq!(calls.spawned(), location_of("a.txt"));
+    b.open_file(&t.view(), "a.txt", &other).unwrap();
+    assert_copy_spawned(&t, &calls, "gedit", "a.txt");
+    assert_eq!(count.load(Ordering::SeqCst), 1);
 }

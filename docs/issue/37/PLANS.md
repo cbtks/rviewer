@@ -173,7 +173,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
   - コミットする (`xmemo が /ssh: に対応しているかを調べる (#37)`)
 - 完了条件: `cargo test -p rviewer-core` が全件 PASS、`make lint` と `make check-windows` が通る
 
-### S4. xmemo への受け渡し  [~] 実行中
+### S4. xmemo への受け渡し  [x] 完了
 - 担当: general-purpose
 - 依存: S3
 - 対象: `opener.rs`、`model/job.rs`、`remote/hub_tests.rs`、`crates/rviewer/src/main.rs`
@@ -198,13 +198,13 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
   - コミットする (`SSH のテキスト ファイルを xmemo の remote-ssh で開く (#37)`)
 - 完了条件: `cargo test --workspace` が全件 PASS、`make lint` が通る
 
-### S5. テスト全件  [ ] 未着手
+### S5. テスト全件  [x] 完了
 - 担当: メイン
 - 依存: S4
 - 作業: `make lint`、`make test`、`make check-windows`
 - 完了条件: すべて成功。`reconnect_gives_up_when_server_gone` だけが失敗したときは、既知の #21 かを単独の実行で確かめる
 
-### S6. レビュー  [ ] 未着手
+### S6. レビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S5
 - 作業: `main` との差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
@@ -285,6 +285,9 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
 - 2026-12-25 S1: 最新の `main` (`893b400`) から `feature/issue37-xmemo-remote` を作った。
 - 2026-12-25 S2: 完了。計画との食い違いは無し。`cargo test -p rviewer-core` 412 件と `make lint` が通った。ホストに空白か制御文字があるときは、`None` でなくエラーになる (一覧や取り寄せと同じ)。
 - 2026-12-25 S3: 完了。`cargo test -p rviewer-core` 417 件、`make lint`、`make check-windows` が通った。エイリアスのデータは、知られている版 (3) のときだけ読む。並びは公式の文書に無いので、S10 で確かめる。開発者モードで登録した xmemo はリンク先のパスに版が入らない見込みで、未対応とみなす。
+- 2026-12-25 rmemo の `main` (`7794796`) を一時フォルダに release ビルドし、目印の文言が実行ファイルに入ることを確かめた。
+- 2026-12-25 S4: 完了。判定は `SshProbe` にまとめた。コマンドが無いときに通信しないよう、`remote_location` の前にコマンドの有無を確かめる。実機での確認のため、判定の結果を `RVIEWER_DEBUG=1` の記録に書く。
+- 2026-12-25 S5: 完了。`make lint`、`make test` (73 + 426 件。`snapshots` だけ ignored)、`make check-windows` が通った。
 
 ## 改訂履歴
 
