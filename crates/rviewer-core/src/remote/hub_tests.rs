@@ -245,6 +245,113 @@ fn path_rules() {
 }
 
 #[test]
+fn remote_location_resolves_the_root() {
+    let t = T::new();
+    let want = "/ssh:test:/home/user/w/サブ/メモ 1.txt";
+    for root in ["/home/user/w", "~/w", "~/w/", "w"] {
+        let mut r = t.res.clone();
+        r.path = root.into();
+        let got = t.view_of(&r).remote_location("サブ/メモ 1.txt").unwrap();
+        assert_eq!(got.as_deref(), Some(want), "{root}");
+    }
+    let mut r = t.res.clone();
+    r.path = "/".into();
+    let got = t
+        .view_of(&r)
+        .remote_location("home/user/w/サブ/メモ 1.txt")
+        .unwrap();
+    assert_eq!(got.as_deref(), Some(want));
+    r.path = "".into();
+    let got = t.view_of(&r).remote_location("w/サブ/メモ 1.txt").unwrap();
+    assert_eq!(got.as_deref(), Some(want));
+    // ルートに `..` があれば渡さない
+    r.path = "/home/user/w/..".into();
+    assert_eq!(t.view_of(&r).remote_location("a.txt").unwrap(), None);
+    // 相対パスの `..` はエラー
+    assert!(matches!(
+        t.view().remote_location("a/../../x"),
+        Err(Failure::Backend(_))
+    ));
+}
+
+#[test]
+fn remote_location_has_user_and_port_from_resource() {
+    let t = T::new();
+    let mut r = t.res.clone();
+    r.host = "user@test".into();
+    r.port = t.env.port().to_string();
+    let got = t.view_of(&r).remote_location("a.txt").unwrap();
+    assert_eq!(
+        got,
+        Some(format!(
+            "/ssh:user@test#{}:/home/user/w/a.txt",
+            t.env.port()
+        ))
+    );
+    // 数字でないポートは付かない
+    r.port = "x".into();
+    let got = t.view_of(&r).remote_location("a.txt").unwrap();
+    assert_eq!(got.as_deref(), Some("/ssh:user@test:/home/user/w/a.txt"));
+}
+
+#[test]
+fn read_head_reads_only_the_beginning() {
+    let t = T::new();
+    let w = t.work();
+    lfs::write(w.join("short"), "abc").unwrap();
+    lfs::write(w.join("exact"), "abcde").unwrap();
+    lfs::write(w.join("long"), "abcdefgh").unwrap();
+    lfs::write(w.join("empty"), "").unwrap();
+    let v = t.view();
+    assert_eq!(v.read_head("short", 5).unwrap(), b"abc");
+    assert_eq!(v.read_head("exact", 5).unwrap(), b"abcde");
+    assert_eq!(v.read_head("long", 5).unwrap(), b"abcde");
+    assert_eq!(v.read_head("empty", 5).unwrap(), b"");
+    assert!(!t.cache.path().join("files").exists());
+}
+
+/// `read_bytes` の上限 (20 MB) を超えるファイルでも、先頭は読める。
+#[test]
+fn read_head_has_no_size_limit() {
+    let t = T::new();
+    let f = lfs::File::create(t.work().join("big.bin")).unwrap();
+    f.set_len(MAX_READ_BYTES + 1).unwrap();
+    drop(f);
+    assert_eq!(t.view().read_head("big.bin", 8192).unwrap(), [0u8; 8192]);
+    assert!(!t.cache.path().join("files").exists());
+}
+
+#[test]
+fn read_head_refuses_folders_and_missing_files() {
+    let t = T::new();
+    lfs::create_dir(t.work().join("d")).unwrap();
+    let v = t.view();
+    for (rel, want) in [
+        ("d", "ディレクトリは開けません"),
+        ("nope", "見つかりません"),
+    ] {
+        let Err(Failure::Backend(e)) = v.read_head(rel, 16) else {
+            panic!("{rel}");
+        };
+        assert!(e.0.contains(want), "{e}");
+    }
+    assert!(!t.cache.path().join("files").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn read_head_refuses_fifo() {
+    let t = T::new();
+    let fifo = t.work().join("pipe");
+    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let Err(Failure::Backend(e)) = t.view().read_head("pipe", 16) else {
+        panic!()
+    };
+    assert!(e.0.contains("開けない種類のファイルです"), "{e}");
+}
+
+#[test]
 fn user_and_port_from_resource() {
     let t = T::new();
     // `user@host` と port の指定は config に勝つ (config の Port は 1、User は wrong)

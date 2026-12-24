@@ -133,7 +133,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
 - 作業: `git pull --ff-only` で `main` を最新にして `feature/issue37-xmemo-remote` を作り、この計画をコミットする (`issue #37 の計画を追加 (#37)`)
 - 完了条件: 作業ブランチ上で `git status` がクリーン
 
-### S2. 場所の組み立て  [~] 実行中
+### S2. 場所の組み立て  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `remote/mod.rs`、`remote/fs.rs`、`backends.rs`、`remote/hub_tests.rs`
@@ -152,7 +152,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
   - コミットする (`SSH のファイルの場所と先頭だけを返せるようにする (#37)`)
 - 完了条件: `cargo test -p rviewer-core` が全件 PASS、`make lint` が通る
 
-### S3. 起動時の判定  [ ] 未着手
+### S3. 起動時の判定  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
 - 対象: 新しい `xmemo.rs`、`lib.rs`、`opener.rs`、`Cargo.toml`
@@ -221,7 +221,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
     - 「xviewer との違い」に 1 行足す
   - `PRIVACY.md` (日本語と英語): 「外部のアプリに渡すもの」に、xmemo には SSH の接続先 (ユーザー名とポートを含むことがある) とサーバー上のパスを渡し、xmemo が自分で接続することと、このときキャッシュに写しを作らないことを書く。更新日を作業の日にする
   - `packaging/msix/STORE.md`: 「元のファイルは変更しません」と英語の対応する文を、rviewer 自身は変更しないことと、xmemo で開いた SSH のテキストは編集できることに直す
-  - `CLAUDE.md`: 「守ること」の「閲覧用で、書き戻しはしない」と、`backends`、`opener`、`model` の行を合わせ、`xmemo` の行を足す
+  - `CLAUDE.md`: 「守ること」の「閲覧用で、書き戻しはしない」と、`backends`、`opener`、`model` の行を合わせ、`xmemo` の行を足す。「rmemo からコピーしたコード」の `remote/` の行に、`to_xmemo` と `read_head` を足したことを書く
   - コミットする (`SSH のファイルを xmemo で編集できることを文書に反映 (#37)`)
 - 完了条件: 記載が実装と一致している
 
@@ -283,6 +283,7 @@ A を選ぶ場合も、rmemo に「この文言を変えない」というコメ
 ## 進捗ログ
 
 - 2026-12-25 S1: 最新の `main` (`893b400`) から `feature/issue37-xmemo-remote` を作った。
+- 2026-12-25 S2: 完了。計画との食い違いは無し。`cargo test -p rviewer-core` 412 件と `make lint` が通った。ホストに空白か制御文字があるときは、`None` でなくエラーになる (一覧や取り寄せと同じ)。
 
 ## 改訂履歴
 

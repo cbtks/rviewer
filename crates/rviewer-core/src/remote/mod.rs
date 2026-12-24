@@ -253,6 +253,55 @@ impl RemoteLocation {
             path: path.to_owned(),
         })
     }
+
+    /// xmemo の remote-ssh の表記 `/ssh:[user@]host[#port]:/path` にする。
+    /// xmemo が受け付けないホストかユーザー名、絶対でないパス、`..` の要素 (xmemo はサーバーに尋ねずに
+    /// 畳むので、別のファイルを指しうる) か NUL を含むパスは `None`。
+    pub fn to_xmemo(&self) -> Option<String> {
+        // xmemo の `is_name_char` と同じ規則 (rmemo の crates/memo-core/src/location.rs)
+        let name = |s: &str| {
+            !s.is_empty()
+                && !s
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_ascii_control() || "@:#/[]".contains(c))
+        };
+        if self.user.as_deref().is_some_and(|u| !name(u)) {
+            return None;
+        }
+        // IPv6 は、リソースの指定で初めから囲まれていることがある
+        let bracketed = self
+            .host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'));
+        let host = bracketed.unwrap_or(&self.host);
+        let host = if bracketed.is_some() || host.contains(':') {
+            let ipv6 = host.contains(':')
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+            if !ipv6 {
+                return None;
+            }
+            format!("[{host}]")
+        } else if name(host) {
+            host.to_owned()
+        } else {
+            return None;
+        };
+        if !self.path.starts_with('/')
+            || self.path.contains('\0')
+            || self.path.split('/').any(|p| p == "..")
+        {
+            return None;
+        }
+        let user = self
+            .user
+            .as_ref()
+            .map(|u| format!("{u}@"))
+            .unwrap_or_default();
+        let port = self.port.map(|p| format!("#{p}")).unwrap_or_default();
+        Some(format!("/ssh:{user}{host}{port}:{}", self.path))
+    }
 }
 
 // ---- 入力 (Prompter) とログ ----
@@ -763,5 +812,47 @@ pub fn needs_proxy_command(
                 ))
             })
         }),
+    }
+}
+
+#[cfg(test)]
+mod to_xmemo_tests {
+    use super::RemoteLocation;
+
+    fn loc(user: Option<&str>, host: &str, port: Option<u16>, path: &str) -> Option<String> {
+        RemoteLocation::new(user.map(str::to_owned), host, port, path)
+            .unwrap()
+            .to_xmemo()
+    }
+
+    #[test]
+    fn to_xmemo_formats() {
+        let ok = |v: Option<String>, want: &str| assert_eq!(v.as_deref(), Some(want));
+        ok(loc(None, "test", None, "/a.txt"), "/ssh:test:/a.txt");
+        ok(
+            loc(Some("user"), "test", Some(2222), "/a.txt"),
+            "/ssh:user@test#2222:/a.txt",
+        );
+        ok(loc(None, "::1", None, "/a"), "/ssh:[::1]:/a");
+        ok(loc(None, "[::1]", Some(22), "/a"), "/ssh:[::1]#22:/a");
+        ok(
+            loc(None, "test", None, "/d e/メモ #1:2.txt"),
+            "/ssh:test:/d e/メモ #1:2.txt",
+        );
+        // 名前の一部の `..` はよい
+        ok(loc(None, "test", None, "/a..b/..."), "/ssh:test:/a..b/...");
+        ok(loc(None, "test", None, "/"), "/ssh:test:/");
+    }
+
+    #[test]
+    fn to_xmemo_rejects() {
+        assert_eq!(loc(Some("a@b"), "test", None, "/a"), None);
+        assert_eq!(loc(Some("a:b"), "test", None, "/a"), None);
+        for host in ["a#b", "a/b", "a@b", "[test]", "[::1", "fe80::1%eth0"] {
+            assert_eq!(loc(None, host, None, "/a"), None, "{host}");
+        }
+        for path in ["/a/../b", "/..", "a", "~/a", "", "/a\0b"] {
+            assert_eq!(loc(None, "test", None, path), None, "{path:?}");
+        }
     }
 }

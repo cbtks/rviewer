@@ -1,5 +1,5 @@
 //! (コピー元: rmemo の crates/memo-core/src/remote/fs.rs、コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07。読み取りの部分 (`stat`、`home`、`listdir`、
-//! `read_bytes`) だけを残し、書き込み、`atomic_write`、Document、実パスは削った。`special` を足した。)
+//! `read_bytes`) だけを残し、書き込み、`atomic_write`、Document、実パスは削った。`special` と `read_head` を足した。)
 //!
 //! リモートのファイルの一覧と読み取り。すべて [`RemoteManager::call`] の上で動く
 //! (切断のときの張り直し、応答の時間切れ、エラーの対応はそちら)。失敗は [`RemoteError`]。
@@ -11,7 +11,7 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::FileAttributes;
 use tokio::io::AsyncReadExt;
 
-use super::{CallError, MAX_READ_BYTES, RemoteError, RemoteLocation, RemoteManager};
+use super::{CallError, Conn, MAX_READ_BYTES, RemoteError, RemoteLocation, RemoteManager};
 
 const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o040000;
@@ -152,23 +152,25 @@ pub async fn listdir(
     .await
 }
 
+/// 読む前の検査。ディレクトリと特殊なファイルを断り、ファイルの情報を返す。
+async fn check_openable(c: &Conn, path: &str) -> Result<FileAttributes, CallError> {
+    let st = c.sftp.metadata(path.to_owned()).await?;
+    if is_dir_mode(st.permissions) {
+        return Err(RemoteError::Other(format!("ディレクトリは開けません: {path}")).into());
+    }
+    if is_special_mode(st.permissions) {
+        return Err(RemoteError::Other(format!("開けない種類のファイルです: {path}")).into());
+    }
+    Ok(st)
+}
+
 /// ファイルの中身を読む。20 MB を超えれば `TooLarge`。ディレクトリは開けない。
 pub async fn read_bytes(mgr: &RemoteManager, loc: &RemoteLocation) -> Result<Vec<u8>, RemoteError> {
     let data = mgr
         .call(loc, "read", |c| {
             let path = loc.path.clone();
             async move {
-                let st = c.sftp.metadata(path.clone()).await?;
-                if is_dir_mode(st.permissions) {
-                    return Err(
-                        RemoteError::Other(format!("ディレクトリは開けません: {path}")).into(),
-                    );
-                }
-                if is_special_mode(st.permissions) {
-                    return Err(
-                        RemoteError::Other(format!("開けない種類のファイルです: {path}")).into(),
-                    );
-                }
+                let st = check_openable(&c, &path).await?;
                 let size = st.size.unwrap_or(0);
                 if size > MAX_READ_BYTES {
                     return Err(RemoteError::TooLarge {
@@ -202,6 +204,35 @@ pub async fn read_bytes(mgr: &RemoteManager, loc: &RemoteLocation) -> Result<Vec
     Ok(data)
 }
 
+/// ファイルの先頭の `len` バイトまでを読む (ファイルが短ければ、全部)。大きさの上限は見ない。
+/// ディレクトリは開けない。
+pub async fn read_head(
+    mgr: &RemoteManager,
+    loc: &RemoteLocation,
+    len: usize,
+) -> Result<Vec<u8>, RemoteError> {
+    let data = mgr
+        .call(loc, "read", |c| {
+            let path = loc.path.clone();
+            async move {
+                check_openable(&c, &path).await?;
+                let mut f = c.sftp.open(path.clone()).await?;
+                let mut data = Vec::new();
+                (&mut f)
+                    .take(len as u64)
+                    .read_to_end(&mut data)
+                    .await
+                    .map_err(|e| io_err(e, &path))?;
+                let _ = f.close().await;
+                Ok(data)
+            }
+        })
+        .await?;
+    mgr.ctx
+        .log(&format!("読み込み: {} {} バイト", loc.host, data.len()));
+    Ok(data)
+}
+
 /// ファイルの中身を、大きさの上限なしで、ローカルの `dest` へ順に書く (全部をメモリに読まない)。
 /// `dest` は作り直す (途中で接続が切れて張り直したときも、最初から書き直す)。
 /// ディレクトリは開けない。書いたバイト数を返す。
@@ -215,17 +246,7 @@ pub async fn download(
             let path = loc.path.clone();
             let dest = dest.to_path_buf();
             async move {
-                let st = c.sftp.metadata(path.clone()).await?;
-                if is_dir_mode(st.permissions) {
-                    return Err(
-                        RemoteError::Other(format!("ディレクトリは開けません: {path}")).into(),
-                    );
-                }
-                if is_special_mode(st.permissions) {
-                    return Err(
-                        RemoteError::Other(format!("開けない種類のファイルです: {path}")).into(),
-                    );
-                }
+                check_openable(&c, &path).await?;
                 let local_err = |e: io::Error| {
                     CallError::Remote(RemoteError::Other(format!("{}: {e}", dest.display())))
                 };
