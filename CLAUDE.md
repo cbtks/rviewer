@@ -62,7 +62,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 - **ホスト鍵は rviewer 専用の `known_hosts` (設定ディレクトリ) にだけ書く。** `~/.ssh/known_hosts` は書き換えない。パスワードはメモリ上にだけ持ち、保存しない。
 - git は作業ツリーを作らない。キャッシュに `--bare --filter=blob:none` の clone を置く。git は `git` コマンドを `std::process::Command` で呼ぶ。
 - **Markdown の HTML で実行してよい script は、rviewer が head に置く nonce 付きのもの (mermaid.js と、初期化と図の拡大表示の `MERMAID_JS`) だけ。** CSP の `script-src` は nonce で絞る。body の後に script を置かない。CSP と `<meta` / `<base` の置き換えを外すのは設定が `raw` のときだけ。
-- リモートのファイルはキャッシュに元の名前で取り寄せてから開く。閲覧用で、書き戻しはしない。
+- リモートのファイルはキャッシュに元の名前で取り寄せてから開く。閲覧用で、書き戻しはしない。例外: SSH のテキストは、`/ssh:` に対応した xmemo には、取り寄せずに場所だけを渡す (読み書きは xmemo が行う。`docs/issue/37/PLANS.md`)。
 - 色は `appearance::palette()` の配色の表から引き、直接書かない。
 
 ## crate の構成
@@ -78,12 +78,13 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ。位置は rviewer で足した `window_position`) | あり |
 | `placement` | 終了時のウィンドウの位置とディスプレイの構成 (`WindowPosition`)、次の起動で戻してよいかの判定 `restore` (構成が違うか、上端が画面の外なら戻さない) | あり |
 | `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
-| `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ | あり |
+| `backends` | View (`LocalView`、`SshCmdView`、`SshLibView`、`GitView`)、`make_view`、`ssh_view`、パスの検査、キャッシュへの取り寄せ、xmemo に渡す場所 `remote_location` (`SshLibView` だけ)、先頭だけを読む `read_head` | あり |
 | `gitrepo` | URL の判定、`Repo` (ls-remote、bare の部分 clone、fetch、ls-tree、cat-file) | あり |
-| `opener` | テキストの判定、テキストを開くコマンド (既定は `xmemo`)、関連付けアプリ、Markdown をブラウザで開く。起動は `Launcher` で差し替える | あり |
+| `opener` | テキストの判定、テキストを開くコマンド (既定は `xmemo`)、関連付けアプリ、Markdown をブラウザで開く。xmemo に SSH の場所を渡す `send_location_to_memo`。起動は `Launcher` で差し替える | あり |
+| `xmemo` | テキストを開くコマンドが xmemo で、引数の `/ssh:` に対応しているかを、実行せずに調べる (xmemo に版を出力するオプションは無く、何を付けても画面が開く)。ふつうの実行ファイルは中の文言「場所が不正です」(rmemo の `startup.rs`)、Windows の実行エイリアスはリンク先のパッケージの版 (1.1.0.0 より新しいか) で見る。分からなければ未対応とし、写しを開く | あり |
 | `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
 | `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、同期に呼ぶための `remote::hub`、testkit | あり (rmemo から写した。`hub` は rviewer で作った) |
-| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend`、ダイアログの入力の検証 (`form`) | あり |
+| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` (`SystemBackend` が、xmemo の対応の判定を起動時に 1 回だけ行って覚える)、ダイアログの入力の検証 (`form`) | あり |
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
 
@@ -96,7 +97,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `ui/tree.slint` | ツリーの共通部品 (`ListView` + `FocusScope`、行の高さ 22px、開閉の印、アイコン、選択、右クリックの `ContextMenuArea`) |
 | `ui/theme.slint`, `src/theme.rs` | 配色 (`Pal`、18 キー) と待ちの状態。色は `appearance::palette()` から入れる |
 | `ui/icons.slint` | 16x16 のアイコン (xviewer の図形と色。配色の表に無いので、ここだけ色を直接書く) |
-| `src/main.rs` | 起動。Config を読み、`SystemBackend` で `App` を作る。`windows_subsystem = "windows"`、app_id |
+| `src/main.rs` | 起動。Config を読み、`SystemBackend` で `App` を作る。xmemo の対応の判定を別スレッドで始める。`windows_subsystem = "windows"`、app_id |
 | `src/shell.rs` | `Input` を `App::handle` に渡し、`Update` を画面に映す。仕事は別スレッドで実行して `invoke_from_event_loop` で戻す。行の差し替え (`Replace`) はクリックの処理の外に後回しにする。ツリーがフォーカスを得たら `Input::Focus` で model に伝える。待ち行列の次のダイアログは、閉じた後に 0ms の `Timer` で出す (同期で出すと初期フォーカスが取れない) |
 | `src/menu.rs` | メニューの項目。ラベルにキーを併記し、チェックとラジオはラベルの `✓` / `●` で表す。アクセラレータは登録しない |
 | `src/keys.rs` | Slint のキーを `model::Key` に変える |
@@ -105,7 +106,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/placement.rs` | ウィンドウの位置の取得と復元。`BackendSelector` で winit のハンドラを登録し、窓を作る直前の `resumed` で位置を渡す (作った後に動かすとちらつく)。登録は `MainWindow::new` より前。renderer の名前は指定しない (`SLINT_BACKEND` が効かなくなる)。最大化、最小化、全画面のまま終了したら、前の大きさと位置を残す |
 | `src/winos.rs` | Windows 専用の仕上げ: メニューバーの分の窓の高さ (`fit_frame_to_menu`)、タイトル バーとメニューのダーク化 (`apply_chrome`。DWM の属性 20、失敗したら 19。muda 0.21.2 の非公開のメッセージ `MENU_UPDATE_THEME` に頼る)、`-h` / `-V` のための親のコンソールへの接続 (`attach_parent_console`)、画面が消灯から点灯に変わったときの描き直し (`watch_display`。消灯中に OpenGL で描いたものは画面に出ないため。`request_redraw` は前の要求が残っていると何もしないので `InvalidateRect` を使う) |
 | `src/render_watch.rs` | 起動の監視と描画の記録 (`docs/issue/4/PLANS.md`)。窓を出して 10 秒の時点で、最初の 1 枚が描かれていないか UI スレッドが応答しないときだけ、`error.log` に 1 回書く。最小化と消灯では書かない。`RVIEWER_DEBUG=1` のときは描画の方式と最初の 1 枚も書く。描いたものが画面に出たかは分からない |
-| `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |
+| `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、xmemo の対応の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |
 | `src/winit_hook.rs` | winit のイベントを Slint より先に見る。`ModifiersChanged` で xkb の Control の状態 (CapsLock を Ctrl にする `caps:ctrl_modifier` を含む) を、Slint に Control の押下として教える |
 | `src/cli.rs` | コマンド ライン (`-h` / `--help`、`-V` / `--version`。xviewer と同じく先頭の引数だけを見る) |
 | `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About、エラー)。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
@@ -147,6 +148,6 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
 | `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス)。大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示する (`MERMAID_CSS`、`MERMAID_JS`)。これを rmemo に写したときの `MERMAID_JS` の修正 3 点 (拡大表示の書体、生の HTML の図、窓の大きさへの合わせ直し) を、rmemo の `27a7b62` から取り込んだ。入れ子の図を描く対象から外すことと、クリックの揺れを移動とみなさないことは、rviewer だけの変更 |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
-| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ |
+| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`RemoteLocation::to_xmemo` (xmemo の表記にする。規則は rmemo の `location.rs` に合わせる) と `fs::read_head` を足した。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ |
 
 コピーしたコードを足したら、この表に足す。rmemo の `remote::is_dead` は russh-sftp のエラーの文言に頼っているので、russh / russh-sftp を上げるときは確かめる。
