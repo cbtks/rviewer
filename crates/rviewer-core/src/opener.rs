@@ -475,6 +475,8 @@ impl Launcher for SystemLauncher {
 pub enum OpenedWith {
     /// memo コマンド (コマンド名)。
     Memo(String),
+    /// memo コマンドに、写しではなくサーバーのファイルの場所を渡した (コマンド名)。
+    MemoRemote(String),
     /// メモ帳 (Windows でテキストを開くコマンドが無いとき)。
     Notepad,
     /// 拡張子に関連付けられたアプリ。
@@ -487,7 +489,7 @@ impl OpenedWith {
     /// 「<name> を <ここ> で開きました」の `<ここ>`。xviewer と同じ文言。
     pub fn label(&self) -> &str {
         match self {
-            OpenedWith::Memo(cmd) => cmd,
+            OpenedWith::Memo(cmd) | OpenedWith::MemoRemote(cmd) => cmd,
             OpenedWith::Notepad => "notepad",
             OpenedWith::Associated => "関連付けられたアプリ",
             OpenedWith::Browser => "ブラウザ",
@@ -496,7 +498,12 @@ impl OpenedWith {
 
     /// ステータス バーに出す文言。
     pub fn status_text(&self, name: &str) -> String {
-        format!("{name} を {} で開きました", self.label())
+        let text = format!("{name} を {} で開きました", self.label());
+        match self {
+            // 保存するとサーバーのファイルが変わるので、写しと見分けられるようにする。
+            OpenedWith::MemoRemote(_) => format!("{text} (サーバーのファイル)"),
+            _ => text,
+        }
     }
 }
 
@@ -560,7 +567,7 @@ pub fn send_location_to_memo(
         return Ok(None);
     }
     launcher.spawn(&cmd)?;
-    Ok(Some(OpenedWith::Memo(cmd[0].clone())))
+    Ok(Some(OpenedWith::MemoRemote(cmd[0].clone())))
 }
 
 /// Markdown を HTML にしてキャッシュに書き、ブラウザで開く (xviewer の `open_markdown`)。
@@ -784,7 +791,12 @@ mod tests {
         for os in [LIN, WIN] {
             let f = Fake::with_cmd("xmemo");
             let how = send_location_to_memo(os, &f, loc, "xmemo").unwrap();
-            assert_eq!(how, Some(OpenedWith::Memo("xmemo".to_owned())));
+            let how = how.unwrap();
+            assert_eq!(how, OpenedWith::MemoRemote("xmemo".to_owned()));
+            assert_eq!(
+                how.status_text("a.txt"),
+                "a.txt を xmemo で開きました (サーバーのファイル)"
+            );
             send_location_to_memo(os, &f, loc, "xmemo {file} -x").unwrap();
             assert_eq!(
                 *f.spawned.borrow(),

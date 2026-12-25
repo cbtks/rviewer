@@ -856,7 +856,7 @@ fn open_text_passes_the_location_without_fetching() {
         let how = b
             .open_file(&t.view(), name, &OpenOptions::default())
             .unwrap();
-        assert_eq!(how, OpenedWith::Memo("xmemo".to_owned()), "{name}");
+        assert_eq!(how, OpenedWith::MemoRemote("xmemo".to_owned()), "{name}");
         assert_eq!(calls.spawned(), location_of(name));
     }
     assert!(calls.associated().is_empty());
