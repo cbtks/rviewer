@@ -35,7 +35,7 @@ rviewer は、ローカルのフォルダ、SSH で接続するリモートの�
 
 ファイルはダブルクリックで開きます。Markdown は HTML に変換して既定のブラウザで、テキストは設定したコマンド (見つからなければメモ帳) で、そのほかのファイルは関連付けられたアプリで開きます。
 
-rviewer は閲覧用です。SSH や git のファイルは手元に写しを取り寄せて開き、元のファイルは変更しません。
+rviewer は閲覧用で、rviewer が元のファイルを変更することはありません。SSH や git のファイルは、手元に写しを取り寄せて開きます。ただし、SSH のテキストは、対応した版の xmemo (別のアプリ) があれば、サーバーのファイルを xmemo で直接開いて編集できます。
 
 ■ 必要なもの
 ・git リポジトリを見るには、git コマンド (Git for Windows など) を別に入れてください。
@@ -111,7 +111,7 @@ Register the places you want to look at. The list appears on the left, and the f
 
 Double-click a file to open it. Markdown files are converted to HTML and opened in your default browser. Text files are opened with the command you set (or Notepad if it is not found). Other files are opened with their associated apps.
 
-rviewer is for viewing. Files on SSH hosts and in git repositories are opened from a local copy, and the originals are not changed.
+rviewer is for viewing and does not change the original files itself. Files on SSH hosts and in git repositories are opened from a local copy. However, if you have a supported version of xmemo (a separate app), text files on SSH hosts are opened directly on the server, and you can edit them in xmemo.
 
 Requirements
 - To view git repositories, install the git command (for example, Git for Windows) separately.

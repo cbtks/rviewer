@@ -9,7 +9,7 @@
 
 use std::fs;
 use std::future::Future;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -50,6 +50,19 @@ pub trait View: Send + Sync {
     fn local_dir(&self, rel: &str) -> Option<PathBuf>;
     /// 表示の取り違えや、取り寄せ先の決定に使う、この View を一意に決める文字列。
     fn key(&self) -> String;
+    /// xmemo の remote-ssh で開ける場所 (`/ssh:...`)。表せないものは `None`。
+    fn remote_location(&self, _rel: &str) -> Result<Option<String>, Failure> {
+        Ok(None)
+    }
+    /// ファイルの先頭の `len` バイトまで。既定は `fetch` したファイルの先頭。
+    fn read_head(&self, rel: &str, len: usize) -> Result<Vec<u8>, Failure> {
+        let p = self.fetch(rel)?;
+        let mut data = Vec::new();
+        fs::File::open(&p)
+            .and_then(|f| f.take(len as u64).read_to_end(&mut data))
+            .map_err(|e| BackendError(format!("{}: {e}", p.display())))?;
+        Ok(data)
+    }
 }
 
 /// フォルダが先、次に小文字にした名前、次にそのままの名前の順に並べる。
@@ -402,6 +415,9 @@ impl View for SshCmdView {
         Ok(parse_listing(&out))
     }
 
+    // `remote_location` は上書きしない。`~` はリモートのシェルが解くので、ここでは絶対パスが分からない。
+    // また、ProxyCommand のホスト (この View を使う) には、xmemo が接続できない。
+
     fn fetch(&self, rel: &str) -> Result<PathBuf, Failure> {
         let rel = check_rel(rel)?;
         let dest = cache_path(&files_dir(&self.cache, &["ssh", &self.id]), self.os, &rel)?;
@@ -564,6 +580,17 @@ impl View for SshLibView {
 
     fn local_dir(&self, _rel: &str) -> Option<PathBuf> {
         None
+    }
+
+    fn remote_location(&self, rel: &str) -> Result<Option<String>, Failure> {
+        self.with_path(rel, |_, loc| async move { Ok(loc.to_xmemo()) })
+    }
+
+    /// SFTP で先頭だけを読む。キャッシュには書かない。
+    fn read_head(&self, rel: &str, len: usize) -> Result<Vec<u8>, Failure> {
+        self.with_path(rel, move |e, loc| async move {
+            remote::fs::read_head(e.manager(), &loc, len).await
+        })
     }
 }
 
@@ -885,6 +912,45 @@ mod tests {
         assert_eq!(p.parent().unwrap().file_name().unwrap(), "d");
         assert!(p.starts_with(tmp.path().join("files")));
         assert!(!p.with_file_name("f.txt.part").exists());
+    }
+
+    // `SshLibView` 以外は、xmemo に渡せる場所を返さない (通信もしない)
+    #[test]
+    fn test_remote_location_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seen = Arc::default();
+        let v = ssh_view_with(
+            &ssh_res("h", "", "/x"),
+            tmp.path(),
+            fake(b"", Arc::clone(&seen)),
+        );
+        assert_eq!(v.remote_location("a.txt").unwrap(), None);
+        assert!(seen.lock().unwrap().is_empty());
+        let mut r = res(ResourceType::Local);
+        r.path = tmp.path().to_string_lossy().into_owned();
+        let v = LocalView::new(&r, Os::Linux, &Env::new(tmp.path()));
+        assert_eq!(v.remote_location("a.txt").unwrap(), None);
+        let v = GitView::new(
+            "https://example.com/o/r.git",
+            "main",
+            Os::Linux,
+            tmp.path().to_path_buf(),
+        );
+        assert_eq!(v.remote_location("a.txt").unwrap(), None);
+    }
+
+    #[test]
+    fn test_read_head_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.txt"), "abcdefgh").unwrap();
+        fs::write(tmp.path().join("empty"), "").unwrap();
+        let mut r = res(ResourceType::Local);
+        r.path = tmp.path().to_string_lossy().into_owned();
+        let v = LocalView::new(&r, Os::Linux, &Env::new(tmp.path()));
+        assert_eq!(v.read_head("a.txt", 5).unwrap(), b"abcde");
+        assert_eq!(v.read_head("a.txt", 100).unwrap(), b"abcdefgh");
+        assert_eq!(v.read_head("empty", 5).unwrap(), b"");
+        assert!(matches!(v.read_head("nope", 5), Err(Failure::Backend(_))));
     }
 
     #[test]

@@ -27,6 +27,7 @@ use rviewer_core::appearance;
 use rviewer_core::config::Config;
 use rviewer_core::model::SystemBackend;
 use rviewer_core::osdep::{Env, Os};
+use rviewer_core::xmemo;
 use slint::ComponentHandle;
 
 slint::include_modules!();
@@ -75,11 +76,19 @@ fn run() -> Result<(), slint::PlatformError> {
     // .desktop の StartupWMClass と揃える。ウィンドウを作った後、表示の前に呼ぶ。
     slint::set_xdg_app_id("io.github.cbtks.Rviewer")?;
     errlog::debug(|| "set_xdg_app_id の後".into());
+    // xmemo が `/ssh:` に対応しているかは、起動時に別スレッドで 1 回だけ調べる (#37)。
+    let memo_command = cfg.memo_command.clone();
+    let backend = SystemBackend::new().with_ssh_probe(memo_command.clone(), move || {
+        let supported = xmemo::supports_ssh(Os::current(), &memo_command);
+        errlog::debug(|| format!("xmemo の /ssh: への対応: {supported}"));
+        supported
+    });
+    backend.start_ssh_probe();
     errlog::debug(|| "Shell::install の前".into());
     let handle = shell::Shell::install(
         &ui,
         cfg,
-        Arc::new(SystemBackend::new()),
+        Arc::new(backend),
         shell::Deps {
             clipboard: Box::new(clipboard::SystemClipboard::new()),
             runner: shell::thread_runner(),

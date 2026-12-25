@@ -141,7 +141,7 @@ const BINARY_EXTS: &[&str] = &[
 ];
 
 /// 中身を見て判断するときに読む先頭のバイト数。
-const SNIFF_LEN: usize = 8192;
+pub(crate) const SNIFF_LEN: usize = 8192;
 
 /// 小文字にした拡張子 (`.` 付き)。無ければ空。
 fn suffix_lower(name: &str) -> String {
@@ -162,18 +162,22 @@ pub fn is_markdown(name: &str) -> bool {
     MARKDOWN_EXTS.contains(&suffix_lower(name).as_str())
 }
 
-/// テキストか。拡張子と名前で判断し、分からなければ先頭を読んで判断する。読めなければ false。
-pub fn is_text_file(path: &Path) -> bool {
-    let name = file_name_of(path);
-    let suffix = suffix_lower(&name);
+/// 拡張子と名前だけで決めた、テキストかどうか。決まらなければ (中身を見る必要があれば) None。
+pub fn text_by_name(name: &str) -> Option<bool> {
+    let suffix = suffix_lower(name);
     if TEXT_EXTS.contains(&suffix.as_str())
         || MARKDOWN_EXTS.contains(&suffix.as_str())
         || TEXT_NAMES.contains(&name.to_lowercase().as_str())
     {
-        return true;
+        return Some(true);
     }
-    if BINARY_EXTS.contains(&suffix.as_str()) {
-        return false;
+    BINARY_EXTS.contains(&suffix.as_str()).then_some(false)
+}
+
+/// テキストか。拡張子と名前で判断し、分からなければ先頭を読んで判断する。読めなければ false。
+pub fn is_text_file(path: &Path) -> bool {
+    if let Some(text) = text_by_name(&file_name_of(path)) {
+        return text;
     }
     let Ok(f) = std::fs::File::open(path) else {
         return false;
@@ -316,14 +320,10 @@ fn split_windows(s: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// memo_command の文字列からコマンドを組み立てる。`{file}` を含む要素はそこを置き換え、無ければ末尾に足す。
+/// memo_command の文字列をコマンドと引数に分解する (`{file}` はそのまま)。
 /// 分解は Linux が POSIX の shlex、Windows がクォートを外す形 (両方の OS の動きを `os` で選べる)。
-/// 空なら `config::DEFAULT_MEMO_COMMAND`。引用符が閉じていなければ `BackendError`。
-pub fn build_memo_command(
-    os: Os,
-    template: &str,
-    path: &Path,
-) -> Result<Vec<String>, BackendError> {
+/// 空なら `config::DEFAULT_MEMO_COMMAND` だけ。引用符が閉じていなければ `BackendError`。
+pub(crate) fn split_memo_command(os: Os, template: &str) -> Result<Vec<String>, BackendError> {
     let parts = match os {
         Os::Linux => split_posix(template),
         Os::Windows => split_windows(template).map(|v| {
@@ -343,6 +343,17 @@ pub fn build_memo_command(
     if parts.is_empty() {
         parts.push(config::DEFAULT_MEMO_COMMAND.to_owned());
     }
+    Ok(parts)
+}
+
+/// memo_command の文字列からコマンドを組み立てる。`{file}` を含む要素はそこを置き換え、無ければ末尾に足す。
+/// 分解は `split_memo_command`。
+pub fn build_memo_command(
+    os: Os,
+    template: &str,
+    path: &Path,
+) -> Result<Vec<String>, BackendError> {
+    let mut parts = split_memo_command(os, template)?;
     let file = path.to_string_lossy();
     if parts.iter().any(|p| p.contains("{file}")) {
         Ok(parts
@@ -401,8 +412,9 @@ fn is_executable_file(p: &Path) -> bool {
     }
 }
 
-/// PATH からコマンドを探す (shutil.which 相当)。Windows は PATHEXT も試す。
-fn which(os: Os, cmd: &str) -> bool {
+/// PATH からコマンドを探し、見つけたパスを返す (shutil.which 相当)。区切りを含むコマンドは PATH を見ない。
+/// Windows は PATHEXT も試し、拡張子を付けて見つかったときは、付けた後のパスを返す。
+pub(crate) fn find_command(os: Os, cmd: &str) -> Option<PathBuf> {
     let exts: Vec<String> = if os == Os::Windows {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned())
@@ -412,24 +424,24 @@ fn which(os: Os, cmd: &str) -> bool {
     } else {
         Vec::new()
     };
-    let candidates = |base: PathBuf| -> bool {
-        is_executable_file(&base)
-            || exts
-                .iter()
-                .any(|e| is_executable_file(&PathBuf::from(format!("{}{}", base.display(), e))))
+    let candidates = |base: PathBuf| -> Option<PathBuf> {
+        if is_executable_file(&base) {
+            return Some(base);
+        }
+        exts.iter()
+            .map(|e| PathBuf::from(format!("{}{}", base.display(), e)))
+            .find(|p| is_executable_file(p))
     };
     if cmd.contains('/') || (os == Os::Windows && cmd.contains('\\')) {
         return candidates(PathBuf::from(cmd));
     }
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|d| candidates(d.join(cmd)))
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).find_map(|d| candidates(d.join(cmd)))
 }
 
 impl Launcher for SystemLauncher {
     fn command_exists(&self, cmd: &str) -> bool {
-        which(self.os, cmd) || Path::new(cmd).is_file()
+        find_command(self.os, cmd).is_some() || Path::new(cmd).is_file()
     }
 
     fn spawn(&self, cmd: &[String]) -> Result<(), BackendError> {
@@ -463,6 +475,8 @@ impl Launcher for SystemLauncher {
 pub enum OpenedWith {
     /// memo コマンド (コマンド名)。
     Memo(String),
+    /// memo コマンドに、写しではなくサーバーのファイルの場所を渡した (コマンド名)。
+    MemoRemote(String),
     /// メモ帳 (Windows でテキストを開くコマンドが無いとき)。
     Notepad,
     /// 拡張子に関連付けられたアプリ。
@@ -475,7 +489,7 @@ impl OpenedWith {
     /// 「<name> を <ここ> で開きました」の `<ここ>`。xviewer と同じ文言。
     pub fn label(&self) -> &str {
         match self {
-            OpenedWith::Memo(cmd) => cmd,
+            OpenedWith::Memo(cmd) | OpenedWith::MemoRemote(cmd) => cmd,
             OpenedWith::Notepad => "notepad",
             OpenedWith::Associated => "関連付けられたアプリ",
             OpenedWith::Browser => "ブラウザ",
@@ -484,7 +498,12 @@ impl OpenedWith {
 
     /// ステータス バーに出す文言。
     pub fn status_text(&self, name: &str) -> String {
-        format!("{name} を {} で開きました", self.label())
+        let text = format!("{name} を {} で開きました", self.label());
+        match self {
+            // 保存するとサーバーのファイルが変わるので、写しと見分けられるようにする。
+            OpenedWith::MemoRemote(_) => format!("{text} (サーバーのファイル)"),
+            _ => text,
+        }
     }
 }
 
@@ -533,6 +552,22 @@ pub fn send_to_memo(
     }
     launcher.open_associated(path)?;
     Ok(OpenedWith::Associated)
+}
+
+/// サーバー上の場所 (`/ssh:...`) を `memo_command` のコマンドに渡す。コマンドは xmemo であること
+/// (呼び出し側が確かめる)。コマンドが無ければ、何も起動せずに None (写しを開く流れに進む)。
+pub fn send_location_to_memo(
+    os: Os,
+    launcher: &dyn Launcher,
+    location: &str,
+    template: &str,
+) -> Result<Option<OpenedWith>, BackendError> {
+    let cmd = build_memo_command(os, template, Path::new(location))?;
+    if !launcher.command_exists(&cmd[0]) {
+        return Ok(None);
+    }
+    launcher.spawn(&cmd)?;
+    Ok(Some(OpenedWith::MemoRemote(cmd[0].clone())))
 }
 
 /// Markdown を HTML にしてキャッシュに書き、ブラウザで開く (xviewer の `open_markdown`)。
@@ -739,6 +774,40 @@ mod tests {
         let (eucjp, _, _) = EUC_JP.encode("ｱ日本語のテキスト");
         assert_eq!(decode_text(&eucjp), "ｱ日本語のテキスト");
         assert_eq!(decode_text(b"\xff\xffa"), "\u{fffd}\u{fffd}a");
+    }
+
+    #[test]
+    fn text_by_name_cases() {
+        assert_eq!(text_by_name("a.txt"), Some(true));
+        assert_eq!(text_by_name("Makefile"), Some(true));
+        assert_eq!(text_by_name("a.png"), Some(false));
+        assert_eq!(text_by_name("data"), None);
+        assert_eq!(text_by_name("a.xyz"), None);
+    }
+
+    #[test]
+    fn send_location_to_memo_builds_the_command() {
+        let loc = "/ssh:user@test#22:/home/user/メモ 1.txt";
+        for os in [LIN, WIN] {
+            let f = Fake::with_cmd("xmemo");
+            let how = send_location_to_memo(os, &f, loc, "xmemo").unwrap();
+            let how = how.unwrap();
+            assert_eq!(how, OpenedWith::MemoRemote("xmemo".to_owned()));
+            assert_eq!(
+                how.status_text("a.txt"),
+                "a.txt を xmemo で開きました (サーバーのファイル)"
+            );
+            send_location_to_memo(os, &f, loc, "xmemo {file} -x").unwrap();
+            assert_eq!(
+                *f.spawned.borrow(),
+                vec![s(&["xmemo", loc]), s(&["xmemo", loc, "-x"])]
+            );
+            // コマンドが無ければ、何も起動しない
+            let f = Fake::default();
+            assert_eq!(send_location_to_memo(os, &f, loc, "xmemo").unwrap(), None);
+            assert!(f.spawned.borrow().is_empty());
+            assert!(f.associated.borrow().is_empty());
+        }
     }
 
     // test_is_markdown

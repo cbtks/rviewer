@@ -2,7 +2,7 @@
 
 [English](#privacy-policy-of-rviewer)
 
-最終更新: 2026-12-24
+最終更新: 2026-12-25
 
 rviewer は、ローカルのフォルダ、SSH の接続先、git リポジトリのファイルを見るためのアプリです。このポリシーは、Windows 版 (Microsoft Store 版を含む) と Ubuntu 版に当てはまります。
 
@@ -41,7 +41,11 @@ Markdown のファイルは、手元で HTML に変換して、既定のブラ�
 
 ## 外部のアプリに渡すもの
 
-ファイルを開くと、そのファイルのパスを、テキストは設定したコマンド (既定は `xmemo`。無ければ、Windows はメモ帳、Ubuntu は関連付けられたアプリ)、Markdown はブラウザ、それ以外は関連付けられたアプリに渡します。渡した後の扱いは、それぞれのアプリによります。「パスをコピー」は、ファイルの相対パスを OS のクリップボードに入れます。
+ファイルを開くと、そのファイルのパスを、テキストは設定したコマンド (既定は `xmemo`。無ければ、Windows はメモ帳、Ubuntu は関連付けられたアプリ)、Markdown はブラウザ、それ以外は関連付けられたアプリに渡します。渡した後の扱いは、それぞれのアプリによります。
+
+SSH のテキストを、引数の `/ssh:` に対応した `xmemo` で開くときは、ファイルを取り寄せず、SSH の接続先 (ユーザー名とポートを含むことがあります) とサーバー上のパスを渡します。その後は、`xmemo` が自分でサーバーに接続し、ファイルを読み書きします。rviewer に入力されたパスワードは渡しません。
+
+「パスをコピー」は、ファイルの相対パスを OS のクリップボードに入れます。
 
 ## 手元に残るもの
 
@@ -80,7 +84,7 @@ Microsoft Store からの入手と更新、Windows の診断データは、[Micr
 
 [日本語](#rviewer-のプライバシー-ポリシー)
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 rviewer is an app for viewing files in local folders, on SSH hosts, and in git repositories. This policy applies to the Windows version (including the Microsoft Store version) and the Ubuntu version.
 
@@ -119,7 +123,11 @@ In these cases, the server receives information such as your IP address and the 
 
 ## What is passed to other apps
 
-When you open a file, rviewer passes its path to another app: text files go to the command you set (`xmemo` by default; if it is not found, Notepad on Windows or the associated app on Ubuntu), Markdown files go to the browser, and other files go to the associated app. What happens after that is up to each app. "パスをコピー" (Copy path) puts the relative path of the file on the system clipboard.
+When you open a file, rviewer passes its path to another app: text files go to the command you set (`xmemo` by default; if it is not found, Notepad on Windows or the associated app on Ubuntu), Markdown files go to the browser, and other files go to the associated app. What happens after that is up to each app.
+
+When a text file on an SSH host is opened with a version of `xmemo` that supports `/ssh:` arguments, rviewer does not fetch the file. Instead, it passes the SSH destination (which may include a user name and port) and the path on the server. `xmemo` then connects to the server by itself, and reads and writes the file. The password that you entered in rviewer is not passed.
+
+"パスをコピー" (Copy path) puts the relative path of the file on the system clipboard.
 
 ## What is stored on your computer
 

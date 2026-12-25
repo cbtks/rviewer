@@ -12,3 +12,4 @@ pub mod preview;
 pub mod proc;
 pub mod remote;
 pub mod sshconfig;
+pub mod xmemo;
