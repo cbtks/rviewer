@@ -1,6 +1,6 @@
 # issue #21: SSH の再接続のテスト reconnect_gives_up_when_server_gone がまれに失敗する
 
-- 状態: 実行中 <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
+- 状態: 完了 (2026-12-26) <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
 - issue: https://github.com/cbtks/rviewer/issues/21
 - ブランチ: `feature/issue21-testkit-drop`
 - 作成: 2026-12-26
@@ -115,14 +115,14 @@
 - 作業: `drop_connections` の修正を rmemo の `aa7a492e27` と `78b91687d3` から取り込んだことと、違いが `OpenGuard` だけであることを足す。README は、利用者向けの動きが変わらないので直さない
 - 完了条件: 記載が実装と一致している
 
-### S6. PR 発行  [~] 実行中
+### S6. PR 発行  [x] 完了
 - 担当: メイン
 - 依存: S5
 - 作業: コミットを整理し、push して PR を作る
 - ⏸ 利用者確認: push の前に、コミットの一覧と PR 本文の案を示して承認を得る
 - 完了条件: PR の URL を記録し、CI (Ubuntu、Windows、msix) が再実行なしで通った
 
-### S7. 後始末  [ ] 未着手
+### S7. 後始末  [x] 完了
 - 担当: メイン
 - 依存: S6
 - 作業: 作業中に見つけた別件があれば、issue にするかを確認する
@@ -144,6 +144,8 @@
 - 2026-12-26 S3: 完了 (Windows 11)。全件は rviewer-core 400 件、rviewer 72 件 (1 件は対象外) が PASS。fmt、clippy、ドキュメントのテストも通った。1 コアに限った約 50 秒の負荷での失敗は、このテストだけ (6 並行) で 97 回中 0 回、`drop_connections` を使うほかの 4 件 (4 並行) で 69 回中 0 回、足したテスト (4 並行) で 59 回中 0 回
 - 2026-12-26 S4: 完了。`/code-review` (high) の重要な指摘は無し
 - 2026-12-26 S5: 完了。`CLAUDE.md` のコピー元の表に、取り込んだコミットと違いを足した
+- 2026-12-26 S6: 完了。PR は https://github.com/cbtks/rviewer/pull/40 。CI は Ubuntu、Windows、msix が再実行なしで通った。Unix だけのテスト `agent_key_that_breaks_the_connection_is_skipped_on_reconnect` も Ubuntu で PASS
+- 2026-12-26 S7: 完了。別件は見つからず、起票するものは無い
 
 ## 改訂履歴
 
