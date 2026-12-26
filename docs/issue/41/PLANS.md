@@ -130,7 +130,7 @@ Python 3.9 以上で動く、1 つのファイルのスクリプト (`tools/rv/r
 
 - 内容: 「rviewer で表示して」「開いて見せて」などと頼まれたら `rv <パス>` を実行すること、失敗したときは出力をそのまま伝えて別の方法で開こうとしないこと、`rv` の設定を書き換えないこと。
 - SKILL に書くコマンドは、Linux では `rv`、Windows では `python "<rv の場所>"`。
-- 許可は `rv` の実行だけを求める (`allowed-tools`)。書き方と効き方は S2 で確かめる。
+- 許可は `rv` の実行だけを求める (`allowed-tools`)。書き方は `Bash(rv *)`。これを付けた SKILL は、呼び出すときに Claude Code が許可を求めることがある (S2 で確認)。尋ねられないようにするには、利用者が Claude Code の設定の `permissions.allow` に `Skill(rv)` と `Bash(rv *)` を足す。`rv --init` は、この方法を案内するだけで、Claude Code の設定は書き換えない。
 - 同じ場所に中身の違うファイルがあれば、上書きの前に尋ねる。
 
 ### rviewer の設定の項目
@@ -238,7 +238,7 @@ Markdown とテキストは、今の取り寄せのまま。
 - ⏸ 利用者確認: issue の本文の案
 - 完了条件: 作業ブランチ上で `git status` がクリーン。issue を直した
 
-### S2. 試作: SKILL、rv、SSH の転送  [ ] 未着手
+### S2. 試作: SKILL、rv、SSH の転送  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: 一時フォルダだけ (リポジトリは変えない)
@@ -250,7 +250,7 @@ Markdown とテキストは、今の取り寄せのまま。
 - 完了条件: 頼むと `rv` が呼ばれ、転送を通して絶対パスが届く。結果を進捗ログに書いた。起動したものはすべて止めた
 - ⏸ 利用者確認: うまく動かないときだけ。方式を見直す
 
-### S3. SSH のリモート ポート転送  [ ] 未着手
+### S3. SSH のリモート ポート転送  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
 - 対象: `core/remote/connect.rs`、`mod.rs`、`hub.rs`、`testkit.rs`、新しい `forward.rs` と `forward_tests.rs`
@@ -264,7 +264,7 @@ Markdown とテキストは、今の取り寄せのまま。
   - テスト: 転送したポートに書いた内容が届いて返る。同時に 2 本。拒否。使用中のポート。接続を切ると終わりが分かり、張り直せる。未知のホスト鍵と `NeedPassword` が返り、答えると通る。踏み台越し。閲覧の接続に来た転送のチャネルは拒否される。ProxyCommand はエラー
 - 完了条件: `cargo test -p rviewer-core remote::` が PASS、`make lint` と `make check-windows` が通る。コミット (`SSH のリモート ポート転送を追加 (#41)`)
 
-### S4. 設定とダイアログの検証  [ ] 未着手
+### S4. 設定とダイアログの検証  [~] 実行中
 - 担当: general-purpose
 - 依存: S2
 - 対象: `core/config.rs`、`core/model/form.rs`、`core/model/resources.rs`、`core/model/tree.rs`、`core/backends.rs` の `make_view`
@@ -346,6 +346,8 @@ Markdown とテキストは、今の取り寄せのまま。
 - 作業:
   - 「`rv` コマンド」と「SKILL」のとおりに作る。先頭は `#!/usr/bin/env python3`。古い Python では、必要な版を出して終わる。HTTP は `http.client` を使う (環境変数のプロキシを通さないため)。応答を待つ上限は 60 秒
   - 設定は、一時ファイルに書いてから置き換える。フォルダは 0700、ファイルは 0600 で作る。トークンは `secrets.token_hex(32)` で作り、画面に出さない
+  - 要求の形と SKILL の文章は、S2 の試作 (進捗ログ) に合わせる。応答の前に接続が切れたときも、日本語で案内する
+  - `rv --init` の最後に、許可の設定と、Claude Code のサンドボックスを使っているときの `sandbox.excludedCommands` (`rv *`) を案内する
   - 相対パスは作業フォルダから絶対パスにする。シンボリック リンクは解決しない (rviewer が判定する)。`-` で始まるファイル名は `--` の後に書ける
   - 出力は UTF-8 にそろえる (Windows の端末や、`LANG=C` でも日本語で失敗しない)
   - `make install-rv` / `make uninstall-rv` (`PREFIX` の既定は `~/.local`)。`make install` には含めない。`PATH` の別の `rv` の警告は `make install-rv` で出す
@@ -372,7 +374,7 @@ Markdown とテキストは、今の取り寄せのまま。
 - 担当: general-purpose
 - 依存: S11
 - 作業:
-  - `README.md`: MCP のリソースと `rv` の使い方 (入れ方。`make install-rv` か、`tools/rv/rv` を写す。Python 3.9 以上、`rv --init`、リソースの追加、頼み方)、`rv.json` の項目と開ける種類、必ず断る種類、範囲、写しであること、ProxyCommand の扱い、サーバーの `AllowTcpForwarding` と `GatewayPorts` (`yes` だと、サーバーの外からもポートに届く)、トークンの扱い (`rv.json` にだけ残る。`rv --init --new-token` の後は「再接続」)、古い版に戻すと MCP の登録が消えること、「xviewer との違い」
+  - `README.md`: MCP のリソースと `rv` の使い方 (入れ方。`make install-rv` か、`tools/rv/rv` を写す。Python 3.9 以上、`rv --init`、リソースの追加、頼み方)、`rv.json` の項目と開ける種類、Claude Code の許可の設定 (`Skill(rv)`、`Bash(rv *)`)、サンドボックスが有効だと Linux では 127.0.0.1 に届かないことと `sandbox.excludedCommands`、必ず断る種類、範囲、写しであること、ProxyCommand の扱い、サーバーの `AllowTcpForwarding` と `GatewayPorts` (`yes` だと、サーバーの外からもポートに届く)、トークンの扱い (`rv.json` にだけ残る。`rv --init --new-token` の後は「再接続」)、古い版に戻すと MCP の登録が消えること、「xviewer との違い」
   - `PRIVACY.md` (日本語と英語): 待ち受けと転送、受け取るもの (パス)、返すもの (ファイル名と、開いたアプリか失敗の理由)、保存するもの (`rv.json`、写し)、リモートの `rv.json` を読むこと。更新日
   - `packaging/msix/STORE.md`: 説明に 1 項目足す
   - `CLAUDE.md`: crate の構成 (`mcp/`、`remote/forward.rs`)、`tools/rv` の節 (標準ライブラリだけ、1 つのファイルに保つ、テストの方法)、コマンド (`make install-rv`)、「守ること」(MCP から開くものは `mcp::policy` を必ず通す、トークンを記録しない)、rmemo からコピーした `remote/` の行
@@ -391,8 +393,9 @@ Markdown とテキストは、今の取り寄せのまま。
   1. `make install-rv` と `rv --init` を実行し、ローカルの MCP を追加して、Claude Code に頼んで Markdown、テキスト、画像を開く。端末から `rv` を直接使っても開く。`RVIEWER_DIR` は、rviewer、`rv`、Claude Code で同じ値にする
   2. rviewer を起動し直すと、自動で待ち受ける
   3. フォルダの外のファイルと実行される種類は開かず、Claude Code に理由が出る
-  4. rviewer を終了した状態で頼むと理由が出て、起動した後にもう一度頼むと、ほかの操作なしで開く
-- ⏸ 利用者確認: `~/.claude/skills/rv/` に SKILL を置くことの了承と、1〜4 の結果
+  4. 許可の設定をする前と後で、対話の Claude Code が許可を求めるか
+  5. rviewer を終了した状態で頼むと理由が出て、起動した後にもう一度頼むと、ほかの操作なしで開く
+- ⏸ 利用者確認: `~/.claude/skills/rv/` に SKILL を置くことの了承と、1〜5 の結果
 - 完了条件: 結果を進捗ログに書いた。問題があれば該当のステップに戻る
 
 ### S15. PR 発行  [ ] 未着手
@@ -431,7 +434,7 @@ Markdown とテキストは、今の取り寄せのまま。
 
 リスク:
 
-- SKILL からの `rv` の実行と、russh のチャネルでの動きは試していない。Claude Code のサンドボックスが 127.0.0.1 への接続を止める可能性もある。S2 で最初に確かめる。
+- Claude Code のサンドボックス (既定では無効) が有効だと、Linux では `rv` が 127.0.0.1 に届かない。`sandbox.excludedCommands` に足せば届く (公式の文書による。試していない)。README に書く。
 - サーバーが `AllowTcpForwarding no` だと、リモートは使えない。理由を表示する。
 - サーバーが `GatewayPorts yes` だと、127.0.0.1 を頼んでも、サーバーの外からもポートに届く。トークンで守られるが、通信は暗号化されない。rviewer からは分からないので、README に書く。
 - 切れた後、サーバーに前の接続が残っている間は、同じポートを使えない。空くまで張り直しを続ける。
@@ -442,9 +445,17 @@ Markdown とテキストは、今の取り寄せのまま。
 
 ## 進捗ログ
 
+- 2026-12-27 S1: 最新の `main` (`c457c78`) から `feature/issue41-mcp` を作った。計画の行番号 (`1e39eb8`) の後に、PR #40 (testkit の `drop_connections` が、接続が閉じるまで待つ修正。#21) が入っている。issue の本文の案を利用者に確認中。
+- 2026-12-27 S2: 完了。試作で、依頼文から SKILL、`rv`、SSH の転送を通って、rmcp のサーバーに絶対パスが届いた。
+  - 要求は 1 回の POST で済む。要るもの: `Content-Type: application/json`、`Accept: application/json, text/event-stream`、`Authorization`、`MCP-Protocol-Version: 2026-07-28`、`Mcp-Method: tools/call`、`Mcp-Name: open_file`、本文の `params._meta` の `io.modelcontextprotocol/protocolVersion` と `io.modelcontextprotocol/clientCapabilities`。
+  - `tcpip_forward` は、ポートを指定すると 0 を返す。使用中のポートと拒否は、どちらも `RequestDenied`。
+  - Claude Code 2.1.358 の `-p` では、`allowed-tools` を持つ SKILL の呼び出しが、許可が無いと拒否された。`Skill(rv)` を許すと通り、`rv` の実行は追加の許可なしで通った。`/rv <ファイル>` は許可なしで通った。対話での動きは S14 で確かめる。断られた理由は、そのまま利用者に伝えられた。
+  - 公式の文書では、サンドボックスが有効だと、Linux の `rv` は 127.0.0.1 に届かない。
+
 ## 改訂履歴
 
 - 2026-12-26 初版
 - 2026-12-27 利用者の指示で、ファイルを開くコマンド `rv` と SKILL を使う方式にした。Claude Code への MCP の登録をやめ、トークン、ポート、開ける種類を `rv` の設定に移した。S9 (`rv` と SKILL) を足して以降の番号を繰り下げ、S1、S2、S4〜S8、S12、S14、S16 を直した。Q2〜Q5 は推奨案に決定。Q1 と Q6 を書き直し、Q7 を足した
 - 2026-12-27 Q1 と Q6 は推奨案に決定。Q7 は利用者の指示で Python にし、S9、S12、S14、S16 と「スコープ」を直した
 - 2026-12-27 承認 (Q1、Q6、Q7 の回答をもって)
+- 2026-12-27 S2 の結果で、SKILL の許可とサンドボックスの案内を S9、S12、S14 に足した (方式は変えない)
