@@ -21,7 +21,7 @@ export global Dlg {
     in-out property <string> text;
     in property <bool> password: false;
 
-    // 種類 1 の入力欄。f-type は 0: ローカル、1: SSH、2: git。
+    // 種類 1 の入力欄。f-type は 0: ローカル、1: SSH、2: git、3: MCP。
     in-out property <int> f-type: 0;
     in-out property <string> f-name;
     in-out property <string> f-path;
@@ -29,6 +29,9 @@ export global Dlg {
     in-out property <string> f-port;
     in-out property <string> f-rpath;
     in-out property <string> f-url;
+    // MCP の待ち受ける場所 (true なら SSH) と、開いてよいフォルダ。接続先とポートは f-host と f-port
+    in-out property <bool> f-mcp-ssh: false;
+    in-out property <string> f-mcp-path;
     // 検証のエラー (空なら出さない) と、git の URL の判定の表示
     in property <string> f-error;
     in property <string> f-info;
@@ -74,6 +77,8 @@ component Field inherits Rectangle {
     in-out property <string> text;
     in property <bool> password: false;
     in property <bool> take-focus: false;
+    // フォーカスを取るときに全体を選ぶ (初期値のある欄。打てば置き換わる)
+    in property <bool> select-all: false;
     callback accepted();
     callback edited();
     height: 26px;
@@ -83,6 +88,9 @@ component Field inherits Rectangle {
     init => {
         if (root.take-focus) {
             ti.focus();
+            if (root.select-all) {
+                ti.select-all();
+            }
         }
     }
     ti := TextInput {
@@ -209,6 +217,7 @@ export component DialogLayer inherits Rectangle {
                             Radio { text: "ローカル ディレクトリ"; on: Dlg.f-type == 0; clicked => { Dlg.f-type = 0; } }
                             Radio { text: "リモート ディレクトリ (SSH)"; on: Dlg.f-type == 1; clicked => { Dlg.f-type = 1; } }
                             Radio { text: "git リポジトリ"; on: Dlg.f-type == 2; clicked => { Dlg.f-type = 2; } }
+                            Radio { text: "MCP (Claude Code から開く)"; on: Dlg.f-type == 3; clicked => { Dlg.f-type = 3; } }
                         }
                     }
                     HorizontalLayout {
@@ -278,6 +287,60 @@ export component DialogLayer inherits Rectangle {
                             spacing: 8px;
                             Label { }
                             Text { text: Dlg.f-info; color: Pal.bar-fg; wrap: word-wrap; }
+                        }
+                    }
+
+                    if Dlg.f-type == 3: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "場所"; }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 16px;
+                                Radio { text: "ローカル"; on: !Dlg.f-mcp-ssh; clicked => { Dlg.f-mcp-ssh = false; } }
+                                Radio { text: "リモート (SSH)"; on: Dlg.f-mcp-ssh; clicked => { Dlg.f-mcp-ssh = true; } }
+                            }
+                        }
+                        if !Dlg.f-mcp-ssh: HorizontalLayout {
+                            spacing: 8px;
+                            Label { text: "フォルダ"; }
+                            Field {
+                                text <=> Dlg.f-mcp-path;
+                                take-focus: true;
+                                select-all: true;
+                                accepted => { Dlg.accept(); }
+                            }
+                            Btn { text: "参照..."; clicked => { Dlg.browse(); } }
+                        }
+                        if Dlg.f-mcp-ssh: VerticalLayout {
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Label { text: "接続先"; }
+                                Field { text <=> Dlg.f-host; take-focus: true; accepted => { Dlg.accept(); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Label { }
+                                Hint { text: "user@host または ~/.ssh/config の Host 名"; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Label { text: "ポート"; }
+                                Field { text <=> Dlg.f-port; width: 80px; accepted => { Dlg.accept(); } }
+                                Hint { text: "SSH のポート"; vertical-alignment: center; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Label { text: "フォルダ"; }
+                                Field { text <=> Dlg.f-mcp-path; accepted => { Dlg.accept(); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Label { }
+                            Hint { text: "開いてよいフォルダ。この下のファイルだけを開きます。"; }
                         }
                     }
 

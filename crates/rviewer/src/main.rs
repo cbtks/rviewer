@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use rviewer_core::appearance;
 use rviewer_core::config::Config;
-use rviewer_core::model::SystemBackend;
+use rviewer_core::model::{Input, SystemBackend};
 use rviewer_core::osdep::{Env, Os};
 use rviewer_core::xmemo;
 use slint::ComponentHandle;
@@ -92,6 +92,7 @@ fn run() -> Result<(), slint::PlatformError> {
         shell::Deps {
             clipboard: Box::new(clipboard::SystemClipboard::new()),
             runner: shell::thread_runner(),
+            mcp_sink: shell::thread_mcp_sink(),
             system_dark: Arc::new(appearance::system_prefers_dark),
             probe_runner: shell::thread_probe_runner(),
             clock: shell::real_clock(),
@@ -111,6 +112,8 @@ fn run() -> Result<(), slint::PlatformError> {
     ui.show()?;
     errlog::debug(|| "show の後".into());
     shell::focus_initial(&ui);
+    // MCP のリソースの待ち受けを始める。
+    handle.borrow_mut().dispatch(Input::Startup);
     #[cfg(windows)]
     {
         // 窓 (HWND) はイベントループが回り出してから作られる。作られたら、メニューバーの分だけ窓を

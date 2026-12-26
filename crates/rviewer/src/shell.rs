@@ -5,6 +5,8 @@
 //! - Slint のコールバック (クリック、キー、メニュー、ボタン) を `Input` にして `App::handle` に渡す。
 //! - 返ってきた `Update` を画面に映す (行の差分、ステータス、待ちカーソル、場所、外観、右クリックのメニュー)。
 //! - `Update.jobs` を別スレッドで実行し、結果を `slint::invoke_from_event_loop` で `Input::JobDone` として戻す。
+//! - MCP の待ち受けの知らせ (`Deps::mcp_sink`) も、同じく UI スレッドに移して `Input::Mcp` にする。
+//! - `Update.mcp_panel` は、ファイル ツリーの場所に出す (`show_mcp_panel`)。
 //! - `App::next_deadline()` の時刻にタイマーを置き、`App::advance` に時計を渡す (保存の予約)。
 //! - `Update.requests` のうち、クリップボードへのコピーと終了をつなぐ。ダイアログ系は窓の中の膜で出し、
 //!   答えを `Input` にして返す (`open_dialog` 以降)。
@@ -23,10 +25,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rviewer_core::appearance::resolve_dark;
-use rviewer_core::config::Config;
+use rviewer_core::config::{Config, ResourceType};
+use rviewer_core::mcp::McpSink;
 use rviewer_core::model::{
-    App, Backend, Check, Command, ContextItem, ContextMenu, Icon, Input, Job, Pane, Request, Row,
-    RowsChange, Update, check_form, url_judgement,
+    App, AskId, Backend, Check, Command, ContextItem, ContextMenu, Icon, Input, Job, McpPanel,
+    McpStatus, Pane, Request, Row, RowsChange, Update, check_form, url_judgement,
 };
 use rviewer_core::osdep::{Env, Os};
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, Timer, TimerMode, VecModel};
@@ -37,7 +40,7 @@ use crate::keys::to_key;
 use crate::menu::{self, MenuState};
 use crate::placement::{EndState, EndStateProbe};
 use crate::session::{DEFAULT_SIZE, format_geometry, parse_geometry};
-use crate::{Dlg, MainWindow, RowData, theme, winos};
+use crate::{Dlg, MainWindow, McpInfo, RowData, theme, winos};
 
 /// 仕事を実行する部品。実際は別スレッドで実行して、結果を UI スレッドに戻す。テストは同期の実行器を使う。
 pub type Runner = Box<dyn Fn(Job)>;
@@ -46,6 +49,8 @@ pub type Runner = Box<dyn Fn(Job)>;
 pub struct Deps {
     pub clipboard: Box<dyn Clip>,
     pub runner: Runner,
+    /// MCP の待ち受けの知らせの受け手 (待ち受けのスレッドから呼ばれる)。本物は `thread_mcp_sink`。
+    pub mcp_sink: McpSink,
     /// OS の明暗 (判定できなければ `None`)。遅れうるので、起動時の 1 回のほかは UI スレッドで呼ばない。
     pub system_dark: SystemDark,
     /// `system_dark` を別スレッドで 1 回呼び、結果を UI スレッドの `Shell::system_dark_probed` に戻す部品。
@@ -107,6 +112,18 @@ pub fn thread_runner() -> Runner {
     })
 }
 
+/// 実際の MCP の知らせの受け手。`invoke_from_event_loop` で UI スレッドに移して渡す。
+/// 待たないので、イベント ループが終わった後は、知らせを捨てる。
+pub fn thread_mcp_sink() -> McpSink {
+    Arc::new(|message| {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(shell) = CURRENT.with(|c| c.borrow().upgrade()) {
+                shell.borrow_mut().dispatch(Input::from(message));
+            }
+        });
+    })
+}
+
 /// 実際の判定の実行器。別スレッドで判定し、結果は `invoke_from_event_loop` で UI スレッドに戻す。
 pub fn thread_probe_runner() -> ProbeRunner {
     Box::new(|f: SystemDark| {
@@ -133,6 +150,18 @@ fn icon_kind(i: Icon) -> i32 {
         Icon::Remote => 6,
         Icon::Special => 7,
         Icon::Mcp => 8,
+    }
+}
+
+fn mcp_info(p: &McpPanel) -> McpInfo {
+    McpInfo {
+        place: p.place.as_str().into(),
+        state: p.state.as_str().into(),
+        bad: matches!(p.status, McpStatus::Disconnected | McpStatus::Error),
+        reason: p.reason.as_str().into(),
+        port: p.port.map(|n| n.to_string()).unwrap_or_default().into(),
+        folder: p.folder.as_str().into(),
+        guide: p.guide.as_str().into(),
     }
 }
 
@@ -229,7 +258,8 @@ pub struct Shell {
     /// いま出しているダイアログ。
     dialog: Option<Active>,
     /// ダイアログを出している間に届いた要求 (閉じたら順に出す)。
-    queued: VecDeque<Request>,
+    /// 2 つ目は、待たせたときに `App` が答えを待っていた問い合わせの番号 (`open_queued`)。
+    queued: VecDeque<(Request, Option<AskId>)>,
     /// 閉じた直後か (次のダイアログはイベント ループの次の回に出す。`close_dialog` と `schedule_queued`)。
     just_closed: bool,
     /// 待たせた要求を次の回に出すタイマー。
@@ -256,7 +286,8 @@ impl Shell {
             .flatten();
         crate::errlog::debug(|| format!("起動時の外観の判定: {appearance} -> {system_dark:?}"));
         let dark = resolve_dark(&appearance, system_dark);
-        let app = App::new(cfg, backend);
+        let mut app = App::new(cfg, backend);
+        app.set_mcp_sink(deps.mcp_sink.clone());
         let shell = Rc::new(RefCell::new(Shell {
             res: PaneRows::new(app.resource_rows()),
             files: PaneRows::new(app.file_rows()),
@@ -466,6 +497,9 @@ impl Shell {
         } else {
             self.flush(&ui);
         }
+        if let Some(panel) = &upd.mcp_panel {
+            self.show_mcp_panel(&ui, panel.as_ref());
+        }
         self.refresh_menu();
         for job in upd.jobs {
             (self.deps.runner)(job);
@@ -475,6 +509,23 @@ impl Shell {
         }
         if upd.exit {
             let _ = slint::quit_event_loop();
+        }
+    }
+
+    /// MCP のリソースの状態を出す (`None` ならファイル ツリーに戻す)。
+    fn show_mcp_panel(&mut self, ui: &MainWindow, panel: Option<&McpPanel>) {
+        ui.set_mcp_visible(panel.is_some());
+        let Some(panel) = panel else { return };
+        ui.set_mcp_info(mcp_info(panel));
+        self.leave_hidden_tree(ui);
+    }
+
+    /// ファイル ツリーを隠している間は、フォーカスをリソース一覧に置く。
+    fn leave_hidden_tree(&mut self, ui: &MainWindow) {
+        if ui.get_mcp_visible() && self.app.focus() == Pane::Files {
+            // `Shell` を借りている間は `focus-gained` が届かないので、`App` にも伝える。
+            let _ = self.app.handle(Input::Focus(Pane::Resources));
+            ui.invoke_focus_res();
         }
     }
 
@@ -539,7 +590,13 @@ impl Shell {
         // 閉じた直後に同じ回で次を出すと、`Dlg.kind` が同じ値に戻るだけで `if` の中身が作り直されず、
         // 入力欄の `take-focus` が走らない。そのため、閉じた直後の要求は次の回に回す。
         if self.dialog.is_some() || self.just_closed || !self.queued.is_empty() {
-            self.queued.push_back(req);
+            let ask = match &req {
+                Request::AskPassword { ask, .. } | Request::ConfirmHostKey { ask, .. } => {
+                    Some(*ask).filter(|a| self.app.is_ask_pending(*a))
+                }
+                _ => None,
+            };
+            self.queued.push_back((req, ask));
             return;
         }
         self.dialog = dialogs::present(ui, &req);
@@ -552,6 +609,7 @@ impl Shell {
         dialogs::clear(ui);
         self.just_closed = true;
         self.schedule_queued();
+        self.leave_hidden_tree(ui);
         match self.app.focus() {
             Pane::Resources => ui.invoke_focus_res(),
             Pane::Files => ui.invoke_focus_file(),
@@ -567,14 +625,22 @@ impl Shell {
                 if let Some(shell) = me.upgrade() {
                     let mut s = shell.borrow_mut();
                     s.just_closed = false;
-                    if let Some(ui) = s.ui.upgrade()
-                        && s.dialog.is_none()
-                        && let Some(req) = s.queued.pop_front()
-                    {
-                        s.open_dialog(&ui, req);
+                    if let Some(ui) = s.ui.upgrade() {
+                        s.open_queued(&ui);
                     }
                 }
             });
+    }
+
+    /// 待たせていた要求のうち、次の 1 つを出す。待っている間に捨てられた問い合わせは飛ばす。
+    fn open_queued(&mut self, ui: &MainWindow) {
+        while self.dialog.is_none()
+            && let Some((req, ask)) = self.queued.pop_front()
+        {
+            if ask.is_none_or(|a| self.app.is_ask_pending(a)) {
+                self.dialog = dialogs::present(ui, &req);
+            }
+        }
     }
 
     /// OK / はい / Enter。
@@ -685,22 +751,31 @@ impl Shell {
         if !matches!(self.dialog, Some(Active::Resource { confirm: None, .. })) {
             return;
         }
+        // 選んでいる種類の欄を覚える (選んでいる間に種類を変えても、入れる先は変えない)。
+        let d = ui.global::<Dlg>();
+        let kind = dialogs::index_kind(d.get_f_type());
+        let initial = match kind {
+            ResourceType::Local => d.get_f_path(),
+            ResourceType::Mcp if !d.get_f_mcp_ssh() => d.get_f_mcp_path(),
+            // ほかの欄には「参照...」が無い
+            _ => return,
+        };
+        let initial = initial.trim().to_owned();
         self.pick_serial += 1;
         let serial = self.pick_serial;
         let me = self.me.clone();
-        let initial = ui.global::<Dlg>().get_f_path().trim().to_owned();
         self.deps.picker.pick(
             initial,
             Box::new(move |picked| {
                 if let Some(shell) = me.upgrade() {
-                    shell.borrow_mut().folder_picked(serial, picked);
+                    shell.borrow_mut().folder_picked(serial, kind, picked);
                 }
             }),
         );
     }
 
     /// 「参照...」の答え。ダイアログがまだ同じ入力のままなら、フォルダの欄に入れる。
-    fn folder_picked(&mut self, serial: u64, picked: Option<String>) {
+    fn folder_picked(&mut self, serial: u64, kind: ResourceType, picked: Option<String>) {
         let Some(ui) = self.ui.upgrade() else { return };
         if serial != self.pick_serial
             || !matches!(self.dialog, Some(Active::Resource { confirm: None, .. }))
@@ -708,7 +783,12 @@ impl Shell {
             return;
         }
         if let Some(p) = picked {
-            ui.global::<Dlg>().set_f_path(p.into());
+            let d = ui.global::<Dlg>();
+            if kind == ResourceType::Mcp {
+                d.set_f_mcp_path(p.into());
+            } else {
+                d.set_f_path(p.into());
+            }
         }
     }
 
@@ -811,6 +891,7 @@ fn button_command(name: &str) -> Option<Command> {
         "remove" => Command::Remove,
         "up" => Command::MoveUp,
         "down" => Command::MoveDown,
+        "reconnect" => Command::Reconnect,
         _ => return None,
     })
 }

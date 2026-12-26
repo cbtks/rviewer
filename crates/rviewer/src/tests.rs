@@ -17,13 +17,13 @@ use std::time::Duration;
 
 use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
 use rviewer_core::backends::View;
-use rviewer_core::config::{Config, Resource, ResourceType};
-use rviewer_core::mcp::McpSink;
-use rviewer_core::model::{Backend, Command as Cmd, Input, Job, SystemBackend};
+use rviewer_core::config::{Config, McpPlace, Resource, ResourceType};
+use rviewer_core::mcp::{McpEvent, McpMessage, McpSink, McpState};
+use rviewer_core::model::{Backend, Command as Cmd, Input, Job, Pane, SystemBackend};
 use rviewer_core::opener::{Launcher, OpenOptions, OpenedWith};
 use rviewer_core::osdep::{Env, Os};
 use rviewer_core::placement::{Display, WindowPosition};
-use rviewer_core::proc::{BackendError, Failure};
+use rviewer_core::proc::{BackendError, Failure, Interaction};
 use slint::ComponentHandle;
 use slint::Model;
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -179,6 +179,9 @@ struct T {
     sys: FakeSystem,
     probes: Rc<RefCell<VecDeque<SystemDark>>>,
     backend_log: Arc<Mutex<Vec<String>>>,
+    /// `Deps::mcp_sink` に届いた知らせ (`pump_mcp` で UI に渡す)。
+    mcp_messages: Arc<Mutex<VecDeque<McpMessage>>>,
+    mcp_sink: McpSink,
     /// `Deps::clock` が返す時刻 (ミリ秒)。`advance` で進める。
     clock: Rc<std::cell::Cell<u64>>,
     /// `Deps::end_state` が返す状態。初めは「ふつうの窓で、位置は取れない」。
@@ -222,6 +225,9 @@ impl T {
         let clock_for_deps = clock.clone();
         let end_state = Rc::new(RefCell::new(EndState::Normal(None)));
         let end_state_for_deps = end_state.clone();
+        let mcp_messages: Arc<Mutex<VecDeque<McpMessage>>> = Arc::default();
+        let messages = mcp_messages.clone();
+        let mcp_sink: McpSink = Arc::new(move |m| messages.lock().unwrap().push_back(m));
         let ui = MainWindow::new().unwrap();
         let jobs: Rc<RefCell<VecDeque<Job>>> = Rc::default();
         let copied: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -234,6 +240,7 @@ impl T {
             Deps {
                 clipboard: Box::new(MemClip(copied.clone())),
                 runner: Box::new(move |job| queue.borrow_mut().push_back(job)),
+                mcp_sink: mcp_sink.clone(),
                 system_dark: sys.as_fn(),
                 probe_runner: Box::new(move |f| probes_for_deps.borrow_mut().push_back(f)),
                 clock: Box::new(move || clock_for_deps.get()),
@@ -259,6 +266,8 @@ impl T {
             sys,
             probes,
             backend_log,
+            mcp_messages,
+            mcp_sink,
             clock,
             end_state,
         }
@@ -1529,6 +1538,357 @@ fn queued_password_dialogs_take_focus_each_time() {
     );
 }
 
+// ---------------------------------------------------------------- MCP のリソース
+
+fn mcp_local(dir: &Path, name: &str) -> Resource {
+    let mut r = Resource::new(ResourceType::Mcp);
+    r.name = name.to_owned();
+    r.path = dir.to_string_lossy().into_owned();
+    r.mcp_place = Some(McpPlace::Local);
+    r
+}
+
+fn mcp_ssh(name: &str) -> Resource {
+    let mut r = Resource::new(ResourceType::Mcp);
+    r.name = name.to_owned();
+    r.host = "user@dev.example.invalid".to_owned();
+    r.path = "~".to_owned();
+    r.mcp_place = Some(McpPlace::Ssh);
+    r
+}
+
+impl T {
+    /// 起動の知らせを送る (`main.rs` が `focus_initial` の後に送る)。
+    fn startup(&self) {
+        self.shell.borrow_mut().dispatch(Input::Startup);
+        self.settle();
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.backend_log.lock().unwrap().clone()
+    }
+
+    /// `res_id` の、最後に始めた待ち受けの通し番号。
+    fn mcp_seq(&self, res_id: &str) -> u64 {
+        let prefix = format!("start_mcp:{res_id}:");
+        self.log()
+            .iter()
+            .rev()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .expect("待ち受けを始めていない")
+            .parse()
+            .unwrap()
+    }
+
+    /// 待ち受けのスレッドからの知らせを、`Deps::mcp_sink` を通して届ける。
+    fn mcp_event(&self, res_id: &str, event: McpEvent) {
+        let seq = self.mcp_seq(res_id);
+        (self.mcp_sink)(McpMessage {
+            res_id: res_id.to_owned(),
+            seq,
+            event,
+        });
+        self.pump_mcp();
+    }
+
+    fn mcp_state(&self, res_id: &str, state: McpState) {
+        self.mcp_event(res_id, McpEvent::State(state));
+    }
+
+    fn pump_mcp(&self) {
+        loop {
+            let m = self.mcp_messages.lock().unwrap().pop_front();
+            let Some(m) = m else { break };
+            self.shell.borrow_mut().dispatch(Input::from(m));
+        }
+        self.settle();
+    }
+
+    fn res_secondary(&self, row: usize) -> String {
+        let m = self.ui.get_res_rows();
+        m.row_data(row).unwrap().secondary.to_string()
+    }
+
+    fn id_of(&self, row: usize) -> String {
+        self.shell.borrow().app().config().resources[row].id.clone()
+    }
+}
+
+fn listening() -> McpState {
+    McpState::Listening { port: 8765 }
+}
+
+#[test]
+fn mcp_starts_at_startup_and_stops_on_quit() {
+    let t = T::new(|root| vec![mcp_local(root, "claude"), local(&sample_dir(root), "s")]);
+    assert!(t.log().is_empty());
+    assert_eq!(t.res_secondary(0), "MCP");
+    t.startup();
+    let id = t.id_of(0);
+    assert_eq!(t.log(), [format!("start_mcp:{id}:1")]);
+    assert_eq!(t.res_secondary(0), "MCP: 接続中");
+    t.key_with_ctrl("q");
+    assert_eq!(t.log().last().unwrap(), "close_all");
+}
+
+#[test]
+fn mcp_panel_follows_state_and_leaving_brings_back_the_tree() {
+    let t = T::new(|root| vec![local(&sample_dir(root), "s"), mcp_local(root, "claude")]);
+    t.startup();
+    let id = t.id_of(1);
+    assert!(!t.ui.get_mcp_visible());
+    t.click(t.row_pos("res-tree", 1, 80.0));
+    t.pump();
+    assert!(t.ui.get_mcp_visible());
+    assert_eq!(t.ui.get_location(), "claude");
+    assert_eq!(t.ui.get_mcp_info().state, "接続中");
+    assert_eq!(t.ui.get_mcp_info().place, "ローカル");
+    assert_eq!(t.ui.get_mcp_info().port, "");
+
+    t.mcp_state(&id, listening());
+    let info = t.ui.get_mcp_info();
+    assert_eq!(info.state, "待ち受け中");
+    assert_eq!(info.port, "8765");
+    assert!(!info.bad);
+    assert_eq!(t.res_secondary(1), "MCP: 待ち受け中");
+
+    t.mcp_state(&id, McpState::Waiting { reason: "x".into() });
+    assert!(t.ui.get_mcp_info().guide.contains("rv --init"));
+
+    t.mcp_state(
+        &id,
+        McpState::Disconnected {
+            reason: "ポートは使用中です".into(),
+            port: Some(8765),
+        },
+    );
+    let info = t.ui.get_mcp_info();
+    assert!(info.bad);
+    assert_eq!(info.reason, "ポートは使用中です");
+
+    // ステータス バー
+    t.mcp_event(&id, McpEvent::Refused("フォルダの外です".into()));
+    assert_eq!(t.ui.get_status_text(), "フォルダの外です");
+
+    // ほかのリソースを選ぶと、ツリーに戻る
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    assert!(!t.ui.get_mcp_visible());
+    assert_eq!(t.file_texts(), ["docs", "b.txt"]);
+}
+
+/// 「再接続」のボタンと F5。キーの操作はパネルが出ても失われない。
+#[test]
+fn mcp_reconnect_by_button_and_keys() {
+    let t = T::new(|root| vec![local(&sample_dir(root), "s"), mcp_local(root, "claude")]);
+    t.startup();
+    let id = t.id_of(1);
+    // キーで MCP の行に移る
+    t.press(K::DownArrow);
+    t.pump();
+    if !t.ui.get_mcp_visible() {
+        t.press(K::DownArrow);
+        t.pump();
+    }
+    assert!(t.ui.get_mcp_visible());
+    assert!(t.ui.get_res_focused());
+    let restarted = |n: usize| {
+        t.pump();
+        assert_eq!(
+            t.log()
+                .iter()
+                .filter(|l| l.starts_with("start_mcp:"))
+                .count(),
+            n,
+            "{:?}",
+            t.log()
+        );
+    };
+    restarted(1);
+    t.press(K::F5);
+    restarted(2);
+    let button = ElementHandle::find_by_element_type_name(&t.ui, "Tb")
+        .find(|e| {
+            e.query_descendants()
+                .match_type_name("Text")
+                .find_all()
+                .iter()
+                .any(|t| t.accessible_label().as_deref() == Some("再接続 (F5)"))
+        })
+        .expect("再接続のボタンが無い");
+    t.click_el(&button);
+    restarted(3);
+    assert!(t.ui.get_res_focused());
+    // パネルをクリックしても、Tab を押しても、キーは届く (隠したツリーにフォーカスは行かない)
+    let (w, h) = (t.ui.window().size().width, t.ui.window().size().height);
+    t.click((w as f32 - 40.0, h as f32 / 2.0));
+    t.press(K::F5);
+    restarted(4);
+    t.press(K::Tab);
+    assert!(!t.ui.get_file_focused());
+    t.press(K::F5);
+    restarted(5);
+    t.press(K::Return);
+    t.press(K::UpArrow);
+    t.pump();
+    assert!(!t.ui.get_mcp_visible());
+    let _ = id;
+}
+
+#[test]
+fn mcp_add_dialog_local_and_edit_keeps_fields() {
+    let t = T::new(|_| Vec::new());
+    t.startup();
+    t.open_add();
+    t.click_el(&t.radio(3));
+    t.settle();
+    assert_eq!(t.dlg().get_f_type(), 3);
+    assert!(!t.dlg().get_f_mcp_ssh());
+    assert_eq!(t.dlg().get_f_mcp_path(), "~");
+    // 初期値は全体が選ばれているので、打てば置き換わる
+    let dir = t.open_dir("shared");
+    t.type_text(&dir);
+    assert_eq!(t.dlg().get_f_mcp_path(), dir);
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    t.pump();
+    assert_eq!(t.res_texts(), ["MCP (ローカル)"]);
+    assert!(t.ui.get_mcp_visible());
+    let id = t.id_of(0);
+    assert_eq!(t.mcp_seq(&id), 1);
+
+    t.ui.invoke_button("edit".into());
+    t.settle();
+    assert_eq!(t.dlg().get_f_type(), 3);
+    assert_eq!(t.dlg().get_f_mcp_path(), dir);
+    t.dlg().set_f_name("renamed".into());
+    t.press(K::Return);
+    t.pump();
+    let json = t.config_json();
+    assert!(json.contains("\"mcp_place\": \"local\""), "{json}");
+    assert!(json.contains(&dir), "{json}");
+    assert_eq!(t.res_texts(), ["renamed"]);
+}
+
+#[test]
+fn mcp_add_dialog_ssh_fields_and_edit() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    t.click_el(&t.radio(3));
+    t.settle();
+    // 場所のラジオ (種別の 4 つの後)
+    t.click_el(&t.radio(5));
+    t.settle();
+    assert!(t.dlg().get_f_mcp_ssh());
+    // 接続先にフォーカス
+    t.type_text("user@srv");
+    assert_eq!(t.dlg().get_f_host(), "user@srv");
+    // SSH には「参照...」が無く、呼んでも何もしない
+    t.dlg().invoke_browse();
+    assert!(t.picker.calls.borrow().is_empty());
+    t.dlg().set_f_port("2222".into());
+    t.dlg().set_f_mcp_path("~/work".into());
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    let json = t.config_json();
+    for s in [
+        "\"type\": \"mcp\"",
+        "\"mcp_place\": \"ssh\"",
+        "\"host\": \"user@srv\"",
+        "\"port\": \"2222\"",
+        "~/work",
+    ] {
+        assert!(json.contains(s), "{s}: {json}");
+    }
+    t.ui.invoke_button("edit".into());
+    t.settle();
+    assert!(t.dlg().get_f_mcp_ssh());
+    assert_eq!(t.dlg().get_f_host(), "user@srv");
+    assert_eq!(t.dlg().get_f_port(), "2222");
+    assert_eq!(t.dlg().get_f_mcp_path(), "~/work");
+    // 場所を切り替えると欄が変わる
+    t.click_el(&t.radio(4));
+    t.settle();
+    assert!(!t.dlg().get_f_mcp_ssh());
+    t.type_text("/x");
+    assert_eq!(t.dlg().get_f_mcp_path(), "/x");
+    t.press(K::Escape);
+    assert_eq!(t.config_json(), json);
+}
+
+#[test]
+fn mcp_browse_writes_to_the_mcp_folder() {
+    let t = T::new(|_| Vec::new());
+    t.open_add();
+    t.click_el(&t.radio(3));
+    t.settle();
+    t.dlg().invoke_browse();
+    let (initial, done) = t.picker.calls.borrow_mut().pop().unwrap();
+    assert_eq!(initial, "~");
+    // 選んでいる間に種類を変えても、入れる先は変わらない
+    t.click_el(&t.radio(0));
+    t.settle();
+    done(Some("/picked".into()));
+    assert_eq!(t.dlg().get_f_mcp_path(), "/picked");
+    assert_eq!(t.dlg().get_f_path(), "");
+}
+
+/// 捨てられた問い合わせ: 待っているダイアログは出さず、出ているものに答えても何も起きない。
+#[test]
+fn mcp_stale_questions_are_skipped_and_harmless() {
+    let t = T::new(|_| {
+        vec![mcp_ssh("a"), {
+            let mut b = mcp_ssh("b");
+            b.host = "other.example.invalid".into();
+            b
+        }]
+    });
+    t.startup();
+    let (a, b) = (t.id_of(0), t.id_of(1));
+    let need = McpState::NeedsAction(Interaction::NeedPassword { retry: false });
+    t.mcp_state(&a, need.clone());
+    t.mcp_state(&b, need);
+    assert_eq!(t.dlg().get_kind(), 3);
+    assert!(t.dlg().get_message().contains("「a」"));
+    // 2 つとも始め直して、問い合わせを捨てる
+    for row in [0, 1] {
+        t.shell.borrow_mut().dispatch(Input::Click {
+            pane: Pane::Resources,
+            row,
+            indicator: false,
+        });
+        t.shell
+            .borrow_mut()
+            .dispatch(Input::Command(Cmd::Reconnect));
+    }
+    t.pump();
+    let starts = t.log().len();
+    // 出ているほうに答えても何も起きない。待っていたほうは出ない
+    t.type_text("pw");
+    t.press(K::Return);
+    assert_eq!(t.dlg().get_kind(), 0);
+    assert_eq!(t.log().len(), starts, "{:?}", t.log());
+    assert!(t.ui.get_res_focused());
+}
+
+/// 3 つ以上が重なっても、順にすべて出る。
+#[test]
+fn three_requests_are_all_shown_in_order() {
+    let t = T::new(|_| Vec::new());
+    for m in ["1", "2", "3"] {
+        t.shell.borrow_mut().show_request(Request::Error {
+            title: "rviewer".into(),
+            message: m.into(),
+        });
+    }
+    t.settle();
+    for m in ["1", "2", "3"] {
+        assert_eq!(t.dlg().get_message(), m);
+        t.press(K::Return);
+    }
+    assert_eq!(t.dlg().get_kind(), 0);
+}
+
 // ---------------------------------------------------------------- スナップショット (見た目の確認用)
 
 /// RGBA を PNG にする (圧縮なしの deflate。画像の依存を増やさないため)。
@@ -1740,4 +2100,79 @@ fn snapshots() {
     snap(&t, &dir, "j-add-ssh-dark");
     t.press(K::Escape);
     let _ = t.tmp.path();
+    mcp_snapshots(&dir);
+}
+
+/// MCP のダイアログと右側の表示を、明暗で撮る。
+fn mcp_snapshots(dir: &Path) {
+    let t = T::new(|root| {
+        vec![
+            local(&sample_dir(root), "サンプル (local)"),
+            mcp_local(root, "MCP (ローカル)"),
+            mcp_ssh("MCP (user@dev.example.invalid)"),
+        ]
+    });
+    t.startup();
+    let ids = [t.id_of(1), t.id_of(2)];
+    for (theme, suffix) in [("light", "light"), ("dark", "dark")] {
+        t.shell
+            .borrow_mut()
+            .dispatch(Input::Command(Cmd::SetAppearance(theme.into())));
+        let shot = |name: &str| {
+            t.settle();
+            snap(&t, dir, &format!("mcp-{name}-{suffix}"));
+        };
+        // 追加ダイアログ
+        t.open_add();
+        t.click_el(&t.radio(3));
+        shot("add-local");
+        t.click_el(&t.radio(5));
+        t.settle();
+        t.type_text("user@dev.example.invalid");
+        shot("add-ssh");
+        t.press(K::Return);
+        shot("add-duplicate-error");
+        t.press(K::Escape);
+        // 右側
+        t.click(t.row_pos("res-tree", 2, 80.0));
+        t.pump();
+        t.ui.invoke_button("edit".into());
+        shot("edit-ssh");
+        t.press(K::Escape);
+        t.mcp_state(&ids[1], listening());
+        t.mcp_state(&ids[0], listening());
+        shot("panel-listening");
+        t.mcp_state(
+            &ids[1],
+            McpState::Waiting {
+                reason: String::new(),
+            },
+        );
+        shot("panel-waiting");
+        let long = McpState::Disconnected {
+            reason: "SSH の接続に失敗しました: Connection refused (os error 111) \
+                     /home/user/a-very-long-path-without-any-spaces/that-goes-on-and-on/rv.json"
+                .into(),
+            port: Some(8765),
+        };
+        t.mcp_state(&ids[1], long);
+        shot("panel-disconnected");
+        t.mcp_state(
+            &ids[1],
+            McpState::NeedsAction(Interaction::NeedPassword { retry: false }),
+        );
+        shot("panel-needs-action-dialog");
+        t.press(K::Escape);
+        shot("panel-needs-action");
+        // 狭い窓と、狭いリソース一覧
+        t.ui.window()
+            .set_size(slint::LogicalSize::new(480.0, 240.0));
+        shot("narrow-panel");
+        t.open_add();
+        t.click_el(&t.radio(3));
+        shot("narrow-add");
+        t.press(K::Escape);
+        t.ui.window()
+            .set_size(slint::LogicalSize::new(900.0, 600.0));
+    }
 }
