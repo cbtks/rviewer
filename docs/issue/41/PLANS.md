@@ -250,7 +250,7 @@ Markdown とテキストは、今の取り寄せのまま。
 - 完了条件: 頼むと `rv` が呼ばれ、転送を通して絶対パスが届く。結果を進捗ログに書いた。起動したものはすべて止めた
 - ⏸ 利用者確認: うまく動かないときだけ。方式を見直す
 
-### S3. SSH のリモート ポート転送  [~] 実行中
+### S3. SSH のリモート ポート転送  [x] 完了
 - 担当: general-purpose
 - 依存: S2
 - 対象: `core/remote/connect.rs`、`mod.rs`、`hub.rs`、`testkit.rs`、新しい `forward.rs` と `forward_tests.rs`
@@ -264,7 +264,7 @@ Markdown とテキストは、今の取り寄せのまま。
   - テスト: 転送したポートに書いた内容が届いて返る。同時に 2 本。拒否。使用中のポート。接続を切ると終わりが分かり、張り直せる。未知のホスト鍵と `NeedPassword` が返り、答えると通る。踏み台越し。閲覧の接続に来た転送のチャネルは拒否される。ProxyCommand はエラー
 - 完了条件: `cargo test -p rviewer-core remote::` が PASS、`make lint` と `make check-windows` が通る。コミット (`SSH のリモート ポート転送を追加 (#41)`)
 
-### S4. 設定とダイアログの検証  [~] 実行中
+### S4. 設定とダイアログの検証  [x] 完了
 - 担当: general-purpose
 - 依存: S2
 - 対象: `core/config.rs`、`core/model/form.rs`、`core/model/resources.rs`、`core/model/tree.rs`、`core/backends.rs` の `make_view`
@@ -276,7 +276,7 @@ Markdown とテキストは、今の取り寄せのまま。
   - テスト: 読み書きの往復、MCP 以外の JSON が変わらないこと、壊れた値、検証の各規則
 - 完了条件: `cargo test -p rviewer-core` が PASS、`make lint` が通る。GUI のほうは、`match` が足りずに止まる箇所だけ仮に埋める。コミット (`リソースの種類に MCP を追加 (#41)`)
 
-### S5. 開いてよいかの判定と、開く処理  [ ] 未着手
+### S5. 開いてよいかの判定と、開く処理  [~] 実行中
 - 担当: general-purpose
 - 依存: S3、S4
 - 対象: 新しい `core/mcp/mod.rs`、`policy.rs`、`open.rs`、`core/remote/fs.rs`、`core/backends.rs`、`core/model/job.rs`
@@ -451,6 +451,11 @@ Markdown とテキストは、今の取り寄せのまま。
   - `tcpip_forward` は、ポートを指定すると 0 を返す。使用中のポートと拒否は、どちらも `RequestDenied`。
   - Claude Code 2.1.358 の `-p` では、`allowed-tools` を持つ SKILL の呼び出しが、許可が無いと拒否された。`Skill(rv)` を許すと通り、`rv` の実行は追加の許可なしで通った。`/rv <ファイル>` は許可なしで通った。対話での動きは S14 で確かめる。断られた理由は、そのまま利用者に伝えられた。
   - 公式の文書では、サンドボックスが有効だと、Linux の `rv` は 127.0.0.1 に届かない。
+- 2026-12-27 S3: 完了。`remote::` のテスト 135 件、`make lint`、`make check-windows` が通った。
+  - `open_forward` のエラーは、張り直してよいかを持つ `ForwardError`。閉じるのは呼び出し側 (`Forward::close`) で、`hub.drop_resource` と `close_all` は閉じない。
+  - `PromptState` は、答えを共有し、問い合わせは使い手ごとに覚える (`fork`)。このため閲覧でも、古いパスワードの失敗の途中で入力した新しいパスワードは、捨てずに試すようになった。
+  - パスワード認証の途中で通信が切れると、russh の都合で「認証の失敗」に見えることがある (前からの動き。直さない)。
+- 2026-12-27 S4: 完了。テスト全件 (73 + 437 件) と `make lint` が通った。`Resource` にトークンを持たせないので、`Debug` は derive のまま。同じ場所かは、接続先の字面で比べる (ホスト名は大文字と小文字を区別しない。`~/.ssh/config` の別名は見分けない)。
 
 ## 改訂履歴
 
