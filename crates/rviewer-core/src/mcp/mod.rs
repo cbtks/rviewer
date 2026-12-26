@@ -17,6 +17,8 @@ pub mod service;
 pub use service::{McpEvent, McpMessage, McpService, McpSink, McpState, McpTiming};
 
 #[cfg(test)]
+mod rv_tests;
+#[cfg(test)]
 mod service_tests;
 #[cfg(test)]
 mod tests;

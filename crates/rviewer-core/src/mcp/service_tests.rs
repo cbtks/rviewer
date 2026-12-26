@@ -29,7 +29,7 @@ const WAIT: Duration = Duration::from_secs(20);
 
 /// 何も起動せず、呼び出しを覚える。`gate` があれば、合図が来るまで戻らない。
 #[derive(Default)]
-struct Recorder {
+pub(super) struct Recorder {
     calls: Mutex<Vec<String>>,
     gate: Mutex<Option<Receiver<()>>>,
     panic: AtomicBool,
@@ -44,7 +44,7 @@ impl Recorder {
         self.calls.lock().unwrap().push(call);
         Ok(())
     }
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
 }
@@ -64,7 +64,7 @@ impl Launcher for Recorder {
     }
 }
 
-fn timing() -> McpTiming {
+pub(super) fn timing() -> McpTiming {
     McpTiming {
         retry_min: Duration::from_millis(20),
         retry_max: Duration::from_millis(100),
@@ -79,7 +79,7 @@ fn options() -> OpenOptions {
     }
 }
 
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .unwrap()
         .local_addr()
@@ -93,7 +93,7 @@ fn port_is_free(port: u16) -> bool {
 
 /// ポートが空くのを確かめる。同時に動くほかのテストが子プロセスを起動すると、exec までの間、
 /// 閉じた待ち受けが子に残ることがあるので、少しだけ待つ。
-fn assert_port_freed(port: u16) {
+pub(super) fn assert_port_freed(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(2);
     while !port_is_free(port) {
         assert!(Instant::now() < deadline, "ポート {port} が空かない");
@@ -105,13 +105,13 @@ fn config_json(port: u16, token: &str) -> String {
     json!({"port": port, "token": token, "extensions": [".pdf"]}).to_string()
 }
 
-struct Events {
+pub(super) struct Events {
     tx: Sender<McpMessage>,
     rx: Receiver<McpMessage>,
 }
 
 impl Events {
-    fn new() -> Events {
+    pub(super) fn new() -> Events {
         let (tx, rx) = mpsc::channel();
         Events { tx, rx }
     }
@@ -123,7 +123,7 @@ impl Events {
         })
     }
 
-    fn next(&self) -> McpMessage {
+    pub(super) fn next(&self) -> McpMessage {
         let m = self.rx.recv_timeout(WAIT).expect("知らせが来ない");
         let text = format!("{m:?}");
         assert!(!text.contains(TOKEN) && !text.contains(TOKEN2), "{text}");
@@ -146,7 +146,7 @@ impl Events {
         }
     }
 
-    fn listening(&self) -> u16 {
+    pub(super) fn listening(&self) -> u16 {
         self.until(|e| match e {
             McpEvent::State(McpState::Listening { port }) => Some(*port),
             _ => None,
@@ -161,23 +161,28 @@ impl Events {
     }
 }
 
-struct Fx {
-    service: McpService,
-    res: Resource,
-    rec: Arc<Recorder>,
-    events: Events,
+pub(super) struct Fx {
+    pub(super) service: McpService,
+    pub(super) res: Resource,
+    pub(super) rec: Arc<Recorder>,
+    pub(super) events: Events,
     hub: Arc<Hub>,
     /// 開いてよいフォルダの、手元の実体。
-    work: PathBuf,
+    pub(super) work: PathBuf,
     /// 頼むときのフォルダ。
-    base: String,
-    config: PathBuf,
+    pub(super) base: String,
+    pub(super) config: PathBuf,
     ssh: Option<SftpEnv>,
     _tmp: tempfile::TempDir,
 }
 
 impl Fx {
-    fn local(timing: McpTiming) -> Fx {
+    pub(super) fn local(timing: McpTiming) -> Fx {
+        Fx::local_in(timing, true)
+    }
+
+    /// `rviewer_dir` が偽なら `RVIEWER_DIR` を使わず、`rv.json` はホームから決まる場所になる。
+    pub(super) fn local_in(timing: McpTiming, rviewer_dir: bool) -> Fx {
         let tmp = tempfile::tempdir().unwrap();
         let top = PathBuf::from(super::policy::strip_verbatim(
             fs::canonicalize(tmp.path()).unwrap().to_str().unwrap(),
@@ -186,7 +191,11 @@ impl Fx {
         fs::create_dir(&work).unwrap();
         fs::create_dir(top.join("rv")).unwrap();
         fs::write(work.join("a.txt"), "text").unwrap();
-        let env = Env::new(&top).with("RVIEWER_DIR", top.join("rv").to_str().unwrap());
+        let mut env = Env::new(&top);
+        if rviewer_dir {
+            env = env.with("RVIEWER_DIR", top.join("rv").to_str().unwrap());
+        }
+        let config = crate::osdep::rv_config_path(Os::current(), &env);
         let rec = Arc::new(Recorder::default());
         let ctx = SystemBackend::with(Os::current(), env, rec.clone()).open_context();
         let service = McpService::new(ctx).with_timing(timing);
@@ -201,7 +210,7 @@ impl Fx {
             events: Events::new(),
             hub: Hub::new(),
             base: work.to_str().unwrap().to_owned(),
-            config: top.join("rv").join("rv.json"),
+            config,
             work,
             ssh: None,
             _tmp: tmp,
@@ -209,7 +218,7 @@ impl Fx {
     }
 
     /// 鍵で入れて、転送を許すサーバー。
-    fn remote() -> Fx {
+    pub(super) fn remote() -> Fx {
         let ssh = SftpEnv::new();
         ssh.write_config(&ssh.default_config());
         ssh.trust();
@@ -261,7 +270,7 @@ impl Fx {
         f
     }
 
-    fn ssh(&self) -> &SftpEnv {
+    pub(super) fn ssh(&self) -> &SftpEnv {
         self.ssh.as_ref().unwrap()
     }
 
@@ -269,7 +278,7 @@ impl Fx {
         fs::write(&self.config, config_json(port, token)).unwrap();
     }
 
-    fn start(&self, seq: u64) {
+    pub(super) fn start(&self, seq: u64) {
         self.service
             .start(self.res.clone(), seq, self.events.sink());
     }
@@ -283,7 +292,7 @@ impl Fx {
         port
     }
 
-    fn file(&self, name: &str) -> String {
+    pub(super) fn file(&self, name: &str) -> String {
         format!("{}/{name}", self.base)
     }
 }
