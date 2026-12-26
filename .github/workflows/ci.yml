@@ -51,6 +51,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: テスト
         run: cargo test --workspace
+      - name: rv のテスト
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B -m unittest discover -s tools/rv
 
   # Microsoft Store 向けの MSIX (x64、署名なし) を作り、成果物として残す。Windows のリリース ビルドの確認も兼ねる。
   # 提出は手で行う (packaging/msix/STORE.md)。

@@ -339,7 +339,7 @@ Markdown とテキストは、今の取り寄せのまま。
   - テスト (`gui/src/tests.rs`): ダイアログの追加と編集、場所の切り替えで欄が変わること、状態の表示の更新、再接続、ほかのリソースを選ぶとツリーに戻ること、起動時に始まり終了時に止まること。`snapshots` に、ダイアログと右側の表示を明暗で足す
 - 完了条件: `make test` と `make lint` が通り、スナップショットの画像をメインが見て崩れが無い。コミット (`MCP のリソースの画面を追加 (#41)`)
 
-### S9. `rv` と SKILL  [ ] 未着手
+### S9. `rv` と SKILL  [~] 実行中 (`rv` 本体は完了。残りは `rv_tests.rs`)
 - 担当: general-purpose
 - 依存: S6 (S7、S8 と並行してよい)
 - 対象: 新しい `tools/rv/rv`、`tools/rv/test_rv.py`、`Makefile`、`.github/workflows/ci.yml`、新しい `core/mcp/rv_tests.rs`
@@ -461,6 +461,10 @@ Markdown とテキストは、今の取り寄せのまま。
   - 名前でテキストかどうか決まらない種類は、`extensions` にあっても中身を見て、テキストなら「テキストを開くコマンド」で開く。
   - 手元の Windows では、フォルダの外の UNC パスに触れない (接続するだけで認証の情報が送られるため)。
   - 残る点 (S11 で見直す): `.xls`、`.doc`、`.ppt`、ODF はマクロを含みうる。写しには「インターネットから」の印 (Mark of the Web) が付かないので、守りは Office の側のマクロの設定だけになる。断る種類は表なので、抜けがありうる。取り寄せる大きさに上限は無い。
+- 2026-12-27 S9 (前半): `rv` 本体、SKILL、`Makefile`、CI を、S6 と並行して先に作った (Rust のコードに依存しないため)。`rv` のテスト 25 件が、Python 3.14 と 3.9 で通った。
+  - 相対パスの `..` は、Linux では畳まずに送る (字面で畳むと、リンクのフォルダを通るときに別のファイルになるため)。解決は rviewer が行う。
+  - 環境変数 `CLAUDE_CONFIG_DIR` があれば、SKILL はその下の `skills/rv/` に置く。
+  - 未確認: Windows の SKILL の `allowed-tools` (`python "<場所>"`) が、Claude Code で一致するか。
 
 ## 改訂履歴
 

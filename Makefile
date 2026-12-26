@@ -5,7 +5,7 @@ ICONDIR = $(PREFIX)/share/icons/hicolor
 ICON_SIZES = 16 32 48 64 128 256
 WIN_TARGET := x86_64-pc-windows-gnu
 
-.PHONY: build run test lint check-windows install uninstall
+.PHONY: build run test lint check-windows install uninstall install-rv uninstall-rv
 
 build:
 	cargo build --workspace
@@ -15,6 +15,7 @@ run:
 
 test:
 	cargo test --workspace
+	python3 -B -m unittest discover -s tools/rv
 
 lint:
 	cargo fmt --all --check
@@ -43,3 +44,15 @@ uninstall:
 	rm -f $(ICONDIR)/scalable/apps/rviewer.svg
 	-update-desktop-database $(PREFIX)/share/applications
 	-gtk-update-icon-cache -q -t $(ICONDIR)
+
+# rviewer にファイルを開くよう頼むコマンド rv。Claude Code が動くコンピューターで使う (install には含めない)。
+install-rv:
+	install -Dm755 tools/rv/rv $(PREFIX)/bin/rv
+	@set -f; IFS=:; for d in $$PATH; do f="$${d:-.}/rv"; \
+	  if [ -f "$$f" ] && [ -x "$$f" ] && ! [ "$$f" -ef "$(PREFIX)/bin/rv" ]; then \
+	    echo "警告: PATH に別の rv があります: $$f" >&2; \
+	  fi; \
+	done
+
+uninstall-rv:
+	rm -f $(PREFIX)/bin/rv
