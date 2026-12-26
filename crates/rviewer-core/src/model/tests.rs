@@ -23,6 +23,7 @@ use super::job::{Backend, Job, SystemBackend};
 use super::keys::{Key, KeyCode};
 use super::resources::{branch_iid, res_iid};
 use super::tree::{Row, RowsChange};
+use crate::mcp::McpSink;
 
 // ---------------------------------------------------------------- 道具
 
@@ -182,6 +183,21 @@ impl Backend for TestBackend {
     }
     fn drop_resource(&self, res_id: &str) {
         self.log.lock().unwrap().push(format!("drop:{res_id}"));
+    }
+    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, _: McpSink) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("start_mcp:{}:{seq}", res.id));
+    }
+    fn stop_mcp(&self, res_id: &str) {
+        self.log.lock().unwrap().push(format!("stop_mcp:{res_id}"));
+    }
+    fn set_mcp_options(&self, options: &OpenOptions) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("mcp_options:{}", options.memo_command));
     }
     fn close_all(&self) {
         self.log.lock().unwrap().push("close_all".to_owned());

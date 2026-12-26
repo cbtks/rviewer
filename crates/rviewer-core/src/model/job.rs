@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 use crate::backends::{self, Entry, SshLibView, View};
 use crate::config::Resource;
 use crate::gitrepo::Repo;
+use crate::mcp::{McpService, McpSink};
 use crate::opener::{self, Launcher, OpenOptions, OpenedWith, SystemLauncher};
 use crate::osdep::{self, Env, Os};
 use crate::proc::{BackendError, Failure};
@@ -109,7 +110,14 @@ pub trait Backend: Send + Sync {
     fn accept_host_key(&self, res_id: &str, fingerprint: &str);
     /// リソースの SSH の接続とパスワードを捨てる (編集・削除のとき)。
     fn drop_resource(&self, res_id: &str);
-    /// すべての接続を閉じる (終了のとき)。
+    /// MCP のリソースの待ち受けを始める (動いていれば始め直す)。待たない。状態と結果は `sink` に
+    /// `seq` を付けて知らせる ([`McpSink`] は別のスレッドから呼ばれる)。
+    fn start_mcp(&self, res: &Resource, seq: u64, options: &OpenOptions, sink: McpSink);
+    /// 待ち受けを止め、ポートが空くまで待つ (最大 3 秒)。戻った後は、そのリソースの知らせは来ない。
+    fn stop_mcp(&self, res_id: &str);
+    /// MCP から開くときの設定 (`memo_command` と Markdown)。全部のリソースで共通。
+    fn set_mcp_options(&self, options: &OpenOptions);
+    /// MCP の待ち受けを止め、すべての接続を閉じる (終了のとき)。
     fn close_all(&self);
 }
 
@@ -204,6 +212,8 @@ impl OpenContext {
 /// 実際の `Backend`。
 pub struct SystemBackend {
     ctx: OpenContext,
+    /// 最初に使うときに作る (`with_ssh_probe` の後の `ctx` を渡すため)。
+    mcp: OnceLock<McpService>,
 }
 
 impl SystemBackend {
@@ -226,6 +236,7 @@ impl SystemBackend {
                 ssh_probe: None,
                 remote: None,
             },
+            mcp: OnceLock::new(),
         }
     }
 
@@ -257,6 +268,10 @@ impl SystemBackend {
         let _ = std::thread::Builder::new().spawn(move || {
             probe.supported();
         });
+    }
+
+    fn mcp(&self) -> &McpService {
+        self.mcp.get_or_init(|| McpService::new(self.ctx.clone()))
     }
 
     fn repo(&self, url: &str) -> Repo {
@@ -323,7 +338,27 @@ impl Backend for SystemBackend {
         hub::drop_resource(res_id);
     }
 
+    fn start_mcp(&self, res: &Resource, seq: u64, options: &OpenOptions, sink: McpSink) {
+        let mcp = self.mcp();
+        mcp.set_options(options.clone());
+        mcp.start(res.clone(), seq, sink);
+    }
+
+    fn stop_mcp(&self, res_id: &str) {
+        if let Some(mcp) = self.mcp.get() {
+            mcp.stop(res_id);
+        }
+    }
+
+    fn set_mcp_options(&self, options: &OpenOptions) {
+        self.mcp().set_options(options.clone());
+    }
+
     fn close_all(&self) {
+        // SSH を閉じる前に、転送を使う待ち受けを止める。
+        if let Some(mcp) = self.mcp.get() {
+            mcp.stop_all();
+        }
         hub::close_all();
     }
 }

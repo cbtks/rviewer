@@ -665,6 +665,14 @@ impl SshLibView {
         Ok(place_version(tmp, os, &dir, &name, SystemTime::now())?)
     }
 
+    /// 使う `Hub`、このリソースの入れ物、接続先 (パスは空)。閲覧と同じ入れ物で、別の使い方をする
+    /// MCP の待ち受けが使う (入れ物の作り方が違うと、覚えたパスワードが捨てられる)。
+    pub(crate) fn connection(
+        &self,
+    ) -> Result<(Arc<Hub>, Arc<hub::Entry>, RemoteLocation), BackendError> {
+        Ok((self.hub.clone(), self.entry(), self.location()?))
+    }
+
     fn location(&self) -> Result<RemoteLocation, BackendError> {
         RemoteLocation::new(self.user.clone(), self.host.clone(), self.port, "")
     }

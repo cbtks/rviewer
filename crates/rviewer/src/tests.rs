@@ -18,6 +18,7 @@ use std::time::Duration;
 use i_slint_backend_testing::{ElementHandle, TestingBackend, TestingBackendOptions};
 use rviewer_core::backends::View;
 use rviewer_core::config::{Config, Resource, ResourceType};
+use rviewer_core::mcp::McpSink;
 use rviewer_core::model::{Backend, Command as Cmd, Input, Job, SystemBackend};
 use rviewer_core::opener::{Launcher, OpenOptions, OpenedWith};
 use rviewer_core::osdep::{Env, Os};
@@ -130,6 +131,18 @@ impl Backend for LogBackend {
     }
     fn drop_resource(&self, res_id: &str) {
         self.inner.drop_resource(res_id);
+    }
+    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, _: McpSink) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("start_mcp:{}:{seq}", res.id));
+    }
+    fn stop_mcp(&self, res_id: &str) {
+        self.log.lock().unwrap().push(format!("stop_mcp:{res_id}"));
+    }
+    fn set_mcp_options(&self, _: &OpenOptions) {
+        self.log.lock().unwrap().push("mcp_options".to_owned());
     }
     fn close_all(&self) {
         self.log.lock().unwrap().push("close_all".to_owned());

@@ -203,6 +203,25 @@ pub fn config_dir(os: Os, env: &Env) -> PathBuf {
     }
 }
 
+/// `rv` コマンドの設定 (`rv.json`。MCP の待ち受けのポートとトークン) の場所。`rv` が書く場所と同じ。
+/// `RVIEWER_DIR` があればその直下。無ければ Windows は実際の `%APPDATA%\rviewer` (パッケージとして
+/// 動いていても、振り替え先ではない。`rv` はパッケージの外で動くため)、それ以外は `~/.config/rviewer`
+/// (`XDG_CONFIG_HOME` は見ない。SSH の接続先では環境変数が分からないので、そろえる)。
+pub fn rv_config_path(os: Os, env: &Env) -> PathBuf {
+    let dir = match env.get("RVIEWER_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => match os {
+            Os::Windows => match env.get("APPDATA") {
+                Some(a) => PathBuf::from(a),
+                None => env.home.join("AppData").join("Roaming"),
+            }
+            .join("rviewer"),
+            Os::Linux => env.home.join(".config").join("rviewer"),
+        },
+    };
+    dir.join("rv.json")
+}
+
 /// キャッシュ (git の clone、取り寄せたファイル) の置き場所。作成はしない。
 /// `RVIEWER_DIR` があるときはその下の `cache` (テストや手動の確認を隔離するため)。
 /// 無ければ Windows は `%LOCALAPPDATA%\rviewer\cache`、それ以外は `${XDG_CACHE_HOME:-~/.cache}/rviewer`。
@@ -315,6 +334,30 @@ mod tests {
 
     fn home(p: &Path) -> Env {
         Env::new(p)
+    }
+
+    #[test]
+    fn rv_config_path_ignores_xdg_and_package() {
+        let env = home(Path::new("/h"))
+            .with("XDG_CONFIG_HOME", "/x")
+            .with("APPDATA", "/roaming")
+            .with_package_family("cbtks.rviewer_abc");
+        assert_eq!(
+            rv_config_path(LIN, &env),
+            Path::new("/h/.config/rviewer/rv.json")
+        );
+        assert_eq!(
+            rv_config_path(WIN, &env),
+            Path::new("/roaming").join("rviewer").join("rv.json")
+        );
+        assert_eq!(
+            rv_config_path(WIN, &home(Path::new("/h"))),
+            Path::new("/h/AppData/Roaming/rviewer/rv.json")
+        );
+        let env = env.with("RVIEWER_DIR", "/d");
+        for os in [LIN, WIN] {
+            assert_eq!(rv_config_path(os, &env), Path::new("/d/rv.json"));
+        }
     }
 
     #[test]

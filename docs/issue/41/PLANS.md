@@ -294,7 +294,7 @@ Markdown とテキストは、今の取り寄せのまま。
     - `raw` の設定でも、HTML は `safe` で作られる
 - 完了条件: `cargo test -p rviewer-core` が PASS、`make lint` と `make check-windows` が通る。コミット (`MCP から頼まれたファイルを開く処理を追加 (#41)`)
 
-### S6. MCP のサーバーと待ち受け  [~] 実行中
+### S6. MCP のサーバーと待ち受け  [x] 完了
 - 担当: general-purpose
 - 依存: S5
 - 対象: `core/mcp/server.rs`、`core/mcp/service.rs`、`core/mcp/rv_config.rs`、`core/Cargo.toml`、`core/model/job.rs`
@@ -312,7 +312,7 @@ Markdown とテキストは、今の取り寄せのまま。
     - 停止した後に、古い `seq` の知らせが来ない
 - 完了条件: `cargo test -p rviewer-core` が PASS (`mcp::` は続けて 10 回)、`make lint` と `make check-windows` が通る。コミット (`MCP のサーバーと待ち受けを追加 (#41)`)
 
-### S7. 状態機械  [ ] 未着手
+### S7. 状態機械  [~] 実行中
 - 担当: general-purpose
 - 依存: S6
 - 対象: `core/model/app.rs`、`core/model/resources.rs`、`core/model/tests.rs`
@@ -465,6 +465,11 @@ Markdown とテキストは、今の取り寄せのまま。
   - 相対パスの `..` は、Linux では畳まずに送る (字面で畳むと、リンクのフォルダを通るときに別のファイルになるため)。解決は rviewer が行う。
   - 環境変数 `CLAUDE_CONFIG_DIR` があれば、SKILL はその下の `skills/rv/` に置く。
   - 未確認: Windows の SKILL の `allowed-tools` (`python "<場所>"`) が、Claude Code で一致するか。
+- 2026-12-27 S6: 完了。テスト全件 (73 + 491 件) を 3 回、`make lint`、`make check-windows` が通った。`Cargo.lock` に 24 個の crate が増え、既存の版は変わっていない。決めたこと:
+  - HTTP の接続は 1 本につき要求 1 つで閉じ、1 本にかける時間にも上限 (70 秒) を置く。遅い相手が接続の枠を占め続けないようにするため。
+  - 同時に開く処理は 4 つまで。超えた分は待たせずに断り、もう一度頼むよう返す。
+  - `stop_mcp` は最大で約 3.5 秒待つので、S7 と S8 では UI スレッドから直接呼ばない。
+  - 残る点 (S11 で見直す): 待ち受けを止めても、始まっている開く処理は止まらないので、直後にアプリが開くことがある。
 
 ## 改訂履歴
 
