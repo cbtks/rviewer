@@ -102,6 +102,42 @@ const DENIED: &[&str] = &[
     ".shs",
     ".ahk",
     ".au3",
+    ".jsxbin",
+    ".jsx",
+    ".wms",
+    ".wmz",
+    ".xsl",
+    ".xslt",
+    // そのほかの言語のスクリプトと、そのデータ
+    ".tcl",
+    ".tk",
+    ".groovy",
+    ".gvy",
+    ".rb",
+    ".pl",
+    ".pm",
+    ".lua",
+    ".r",
+    ".rdata",
+    ".rds",
+    ".jl",
+    ".php",
+    ".love",
+    // 開発ツールのプロジェクトと設定 (開くとコマンドが動きうる)
+    ".sln",
+    ".csproj",
+    ".vbproj",
+    ".vcxproj",
+    ".code-workspace",
+    ".vsmacros",
+    ".hpj",
+    ".its",
+    ".prg",
+    ".fxp",
+    // 拡張機能と部品
+    ".oex",
+    ".widget",
+    ".plg",
     // 設定の取り込み、ショートカット、起動の指定
     ".reg",
     ".inf",
@@ -129,6 +165,12 @@ const DENIED: &[&str] = &[
     ".pol",
     ".printerexport",
     ".msrcincident",
+    ".prf",
+    ".ops",
+    ".xnk",
+    ".pst",
+    ".ost",
+    ".mcf",
     // ヘルプと、開くとスクリプトが動きうる文書
     ".chm",
     ".hlp",
@@ -171,6 +213,23 @@ const DENIED: &[&str] = &[
     ".vssm",
     ".vstm",
     ".pub",
+    ".pps",
+    ".ppz",
+    ".wbk",
+    ".xlk",
+    ".asd",
+    // Visio と Project (マクロを持てる)
+    ".vsd",
+    ".vss",
+    ".vst",
+    ".vdx",
+    ".vsx",
+    ".vtx",
+    ".vsw",
+    ".mpp",
+    ".mpt",
+    ".mpx",
+    ".mpd",
     // Office: データの取り込みと接続、OneNote
     ".iqy",
     ".slk",
@@ -192,6 +251,7 @@ const DENIED: &[&str] = &[
     ".mdb",
     ".mde",
     ".mda",
+    ".mad",
     ".mdt",
     ".mdw",
     ".mdz",
@@ -466,5 +526,55 @@ pub fn strip_verbatim(path: &str) -> String {
     match path.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
         _ => path.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn denied_table_is_well_formed() {
+        let mut seen = HashSet::new();
+        for ext in DENIED {
+            assert!(is_plain(ext), "{ext}");
+            assert_eq!(*ext, ext.to_ascii_lowercase());
+            assert!(seen.insert(ext), "重複: {ext}");
+        }
+        for ext in DEFAULT_EXTENSIONS {
+            assert!(!seen.contains(ext), "{ext}");
+        }
+    }
+
+    #[test]
+    fn macro_and_script_types_are_refused_even_if_allowed() {
+        for ext in [
+            "mad", "vsd", "mpp", "pps", "wbk", "wmz", "rdata", "jsxbin", "pst", "widget",
+        ] {
+            let name = format!("a.{ext}");
+            let allowed = normalize_extensions(Some(&[ext.to_owned()]));
+            assert_eq!(route(&name, &allowed), Route::Refuse, "{name}");
+        }
+    }
+
+    /// ソース コードなどのテキストは、許されていても関連付けではなくエディタで開く。
+    #[test]
+    fn source_text_types_go_to_the_editor_even_if_allowed() {
+        for ext in ["tcl", "groovy", "sln", "csproj", "xslt", "py", "ps1", "bat"] {
+            let name = format!("a.{ext}");
+            let allowed = normalize_extensions(Some(&[ext.to_owned()]));
+            assert_eq!(route(&name, &allowed), Route::Text, "{name}");
+        }
+    }
+
+    /// `.hta` のような名前は拡張子が無いので、表に当たらない。関連付けには回らない。
+    #[test]
+    fn dot_only_name_never_reaches_the_associated_app() {
+        let allowed = normalize_extensions(Some(&["hta".to_owned(), "exe".to_owned()]));
+        for name in [".hta", ".exe"] {
+            assert_eq!(route(name, &allowed), Route::Sniff, "{name}");
+        }
     }
 }

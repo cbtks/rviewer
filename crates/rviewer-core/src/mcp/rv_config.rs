@@ -156,12 +156,13 @@ fn read_remote(ctx: &OpenContext, res: &Resource) -> Result<Vec<u8>, RvError> {
             retryable: false,
         })
         .map(|(hub, entry, loc)| {
-            hub.exec(&entry, move |e| async move {
+            // 閲覧や取り寄せの接続は使わない (長い取り寄せの間、張り直しが待たされる)。
+            hub.exec_aside(&entry, move |mgr| async move {
                 let read = async {
-                    let home = e.home(&loc).await?;
+                    let home = remote::fs::home(&mgr, &loc).await?;
                     let path = format!("{}/{REMOTE_PATH}", home.trim_end_matches('/'));
                     let loc = RemoteLocation { path, ..loc };
-                    remote::fs::read_head(e.manager(), &loc, MAX_SIZE + 1).await
+                    remote::fs::read_head(&mgr, &loc, MAX_SIZE + 1).await
                 };
                 match read.await {
                     Ok(data) => Ok(Some(data)),

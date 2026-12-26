@@ -142,7 +142,7 @@ impl PromptState {
     }
 
     /// 答え (パスワードと承認) は共有し、答えられなかった問い合わせは別に覚えるもの。
-    /// `op` を握らずに、閲覧と同時に接続する処理 ([`super::forward`]) が使う。
+    /// `op` を握らずに、閲覧と同時に接続する処理 ([`super::forward`]、[`Hub::exec_aside`]) が使う。
     pub(super) fn fork(&self) -> PromptState {
         PromptState {
             answers: self.answers.clone(),
@@ -226,7 +226,7 @@ pub struct Entry {
     home: Mutex<Option<String>>,
     /// `exec` の「問い合わせを消す → 実行 → 問い合わせを読む」を 1 つずつにする鎖。
     /// 答えられなかった問い合わせは入れ物で 1 つなので、重なると別の操作の問い合わせを消したり取ったりする。
-    /// ([`super::forward`] は、[`PromptState::fork`] を使うので、この鎖を握らない。)
+    /// ([`super::forward`] と [`Hub::exec_aside`] は、[`PromptState::fork`] を使うので、この鎖を握らない。)
     /// 同じ接続の操作は `RemoteManager::call` が元々順番にするので、待ちは増えない。
     op: Mutex<()>,
 }
@@ -352,6 +352,32 @@ impl Hub {
             Ok(v) => Ok(v),
             Err(e) => Err(entry.state.failure(e)),
         }
+    }
+
+    /// `f` を、`entry` の接続とは別の、その場限りの接続で実行する。`entry` からは設定と利用者の答え
+    /// (パスワード、承認したホスト鍵) だけを使う。`exec` の鎖と接続の順番を待たないので、
+    /// 長い取り寄せの間でも進む。失敗の分け方は `exec` と同じ。
+    pub fn exec_aside<T, F, Fut>(&self, entry: &Arc<Entry>, f: F) -> Result<T, Failure>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<RemoteManager>) -> Fut,
+        Fut: Future<Output = Result<T, RemoteError>> + Send + 'static,
+    {
+        let base = entry.mgr.ctx();
+        let state = Arc::new(entry.state.fork());
+        let prompter: Arc<dyn Prompter> = state.clone();
+        let mgr = Arc::new(RemoteManager::new(
+            base.opts.clone(),
+            Some(prompter),
+            base.logger.clone(),
+        ));
+        let done = f(mgr.clone());
+        let result = self.run(async move {
+            let result = done.await;
+            mgr.close_all().await;
+            result
+        })?;
+        result.map_err(|e| state.failure(e))
     }
 
     /// パスワードを覚える (次の操作で使う)。

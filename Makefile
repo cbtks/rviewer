@@ -46,7 +46,13 @@ uninstall:
 	-gtk-update-icon-cache -q -t $(ICONDIR)
 
 # rviewer にファイルを開くよう頼むコマンド rv。Claude Code が動くコンピューターで使う (install には含めない)。
+# rv の目印 (tools/rv/rv の説明の 1 行目)。これが無いファイルは、ほかのコマンドとみなして触らない。
+RV_MARK := rviewer の「MCP」のリソースに、ファイルを開くよう頼むコマンド。
+
 install-rv:
+	@f="$(PREFIX)/bin/rv"; if { [ -e "$$f" ] || [ -L "$$f" ]; } && ! grep -qF '$(RV_MARK)' "$$f"; then \
+	  echo "エラー: 別の rv があるので、上書きしません: $$f" >&2; exit 1; \
+	fi
 	install -Dm755 tools/rv/rv $(PREFIX)/bin/rv
 	@set -f; IFS=:; for d in $$PATH; do f="$${d:-.}/rv"; \
 	  if [ -f "$$f" ] && [ -x "$$f" ] && ! [ "$$f" -ef "$(PREFIX)/bin/rv" ]; then \
@@ -55,4 +61,6 @@ install-rv:
 	done
 
 uninstall-rv:
-	rm -f $(PREFIX)/bin/rv
+	@f="$(PREFIX)/bin/rv"; if [ ! -e "$$f" ] && [ ! -L "$$f" ]; then :; \
+	elif grep -qF '$(RV_MARK)' "$$f"; then rm -f "$$f" && echo "削除しました: $$f"; \
+	else echo "このリポジトリの rv ではないので、削除しません: $$f" >&2; fi

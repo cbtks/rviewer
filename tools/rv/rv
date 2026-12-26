@@ -190,6 +190,14 @@ def write_atomic(path, text, mode=None):
 
 # ---- --init ----
 
+def is_loose(path):
+    """自分のファイルの権限が、0600 より広いか (unix だけ)。"""
+    if WINDOWS:
+        return False
+    st = os.stat(path)
+    return st.st_uid == os.getuid() and bool(st.st_mode & 0o7777 & ~0o600)
+
+
 def is_interactive():
     return all(s is not None and s.isatty() for s in (sys.stdin, sys.stdout))
 
@@ -260,6 +268,14 @@ def init(port, new_token, skill):
         _hidden.append(config["token"])
     config.setdefault("extensions", list(DEFAULT_EXTENSIONS))
     check_config(path, config)
+    # 中身が変わらなくても、ほかの利用者が読める権限は直す
+    loose = old is not None and is_loose(path)
+    if loose:
+        try:
+            os.chmod(path, 0o600)
+        except OSError as e:
+            raise Error("rv: %s の権限を変えられません: %s" % (path, e.strerror))
+        say("トークンを守るため、権限を 0600 にしました: %s" % path)
     if config != old:
         try:
             os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)

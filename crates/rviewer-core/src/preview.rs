@@ -20,6 +20,8 @@
 //! - CSP と body の `<meta` / `<base` の無効化は text と safe に当てる。raw は当てない。
 //! - `javascript:` などの危険な URL のリンクとイメージは、リンク (画像) をやめて中身の文字だけにする。
 //!   xviewer は文字として残すが、`href` が出ない点は同じ。
+//! - 手元のファイルを参照させない指定 (`RenderOptions::local_files` が false) では、CSP で `file:` を
+//!   許さない。Windows のブラウザは `\\host\x.png` や `//host/x.png` を SMB で読み、認証の情報を送る。
 //! - ブラウザで開く処理は呼び出し側 (`opener`)。ここは HTML の文字列とファイル名だけを作る。
 
 use std::cell::RefCell;
@@ -348,13 +350,19 @@ pub const MERMAID_JS: &str = r#"if (window.mermaid) {
 /// - `<meta http-equiv="refresh">` は CSP では止められないので、body の `<meta` と `<base` の `<` を
 ///   `&lt;` にして文字にする (`neutralize_active_tags`)。
 /// - 画像は外部のものも表示する (img-src * data: file:)。font-src は mermaid の図のため。
+/// - `local_files` が false なら http(s) と data: だけにする。`*` は、file: のページでは file: も許すので使わない。
 /// - rviewer 自身の `<base>` を CSP より前に置くので、base-uri 'none' に邪魔されない。
 /// - rviewer の `<script>` は文書の HTML より前の head に置く (閉じていないタグに nonce を取られない)。
 /// - frame-ancestors は `<meta>` の CSP では無視されるので入れない。
-pub fn csp(nonce: &str) -> String {
+pub fn csp(nonce: &str, local_files: bool) -> String {
+    let (img, font) = if local_files {
+        ("* data: file:", "data: file:")
+    } else {
+        ("http: https: data:", "data:")
+    };
     format!(
-        "default-src 'none'; script-src 'nonce-{nonce}'; img-src * data: file:; \
-         style-src 'unsafe-inline'; font-src data: file:; base-uri 'none'; form-action 'none'"
+        "default-src 'none'; script-src 'nonce-{nonce}'; img-src {img}; \
+         style-src 'unsafe-inline'; font-src {font}; base-uri 'none'; form-action 'none'"
     )
 }
 
@@ -423,6 +431,8 @@ pub struct RenderOptions<'a> {
     pub html_mode: HtmlMode,
     /// None なら text / safe のとき乱数で作る。指定するなら `[A-Za-z0-9_-]+` (どのモードでも検査する)。
     pub nonce: Option<&'a str>,
+    /// false なら、CSP で手元のファイル (ネットワークの場所を含む) を参照させない。raw には効かない。
+    pub local_files: bool,
 }
 
 impl Default for RenderOptions<'_> {
@@ -432,6 +442,7 @@ impl Default for RenderOptions<'_> {
             line_numbers: false,
             html_mode: HtmlMode::Safe,
             nonce: None,
+            local_files: true,
         }
     }
 }
@@ -1020,7 +1031,7 @@ pub fn render_html(
     let csp_tag = match (&nonce, guarded) {
         (Some(n), true) => format!(
             "<meta http-equiv=\"Content-Security-Policy\" content=\"{}\">",
-            csp(n)
+            csp(n, options.local_files)
         ),
         _ => String::new(),
     };
@@ -1876,10 +1887,33 @@ mod tests {
         assert!(!policy.contains("frame-ancestors"));
         // xviewer の CSP_TEMPLATE と同じ文字列
         assert_eq!(
-            csp("abc123"),
+            csp("abc123", true),
             "default-src 'none'; script-src 'nonce-abc123'; img-src * data: file:; \
              style-src 'unsafe-inline'; font-src data: file:; base-uri 'none'; form-action 'none'"
         );
+    }
+
+    #[test]
+    fn without_local_files_csp_allows_no_file_or_network_path() {
+        let text = "![a](//host/a.png) ![b](file://host/b.png)\n\n\
+                    <img src=\"\\\\host\\s\\c.png\"> <video poster=\"//host/p.png\"></video>\n\n\
+                    <style>body { background: url(//host/d.png) }</style>";
+        for mode in [HtmlMode::Safe, HtmlMode::Text] {
+            let o = RenderOptions {
+                local_files: false,
+                ..opts(mode)
+            };
+            let out = render_html(text, TITLE, None, &o).unwrap();
+            let policy = csp_of(&out);
+            assert_eq!(
+                policy,
+                "default-src 'none'; script-src 'nonce-N'; img-src http: https: data:; \
+                 style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+            );
+            // CSP は、本文より前にある
+            assert!(out.find("Content-Security-Policy").unwrap() < out.find("<body").unwrap());
+            assert!(!out.contains("<base "), "{out}");
+        }
     }
 
     #[test]
@@ -2019,7 +2053,7 @@ mod tests {
     #[test]
     fn mermaid_theme_does_not_change_csp() {
         let out = safe(MM);
-        assert_eq!(csp_of(&out), csp("N"));
+        assert_eq!(csp_of(&out), csp("N", true));
         assert_eq!(count(&out, "<script"), 2);
     }
 

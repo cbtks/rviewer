@@ -37,6 +37,12 @@ const TEXT_EXTS: &[&str] = &[
     ".xml",
     ".xsd",
     ".xsl",
+    ".xslt",
+    ".sln",
+    ".csproj",
+    ".vbproj",
+    ".vcxproj",
+    ".code-workspace",
     ".html",
     ".htm",
     ".css",
@@ -74,6 +80,10 @@ const TEXT_EXTS: &[&str] = &[
     ".mm",
     ".scala",
     ".lua",
+    ".tcl",
+    ".tk",
+    ".groovy",
+    ".gvy",
     ".r",
     ".jl",
     ".dart",
@@ -518,6 +528,8 @@ pub struct OpenOptions {
     pub markdown_html: String,
     /// Markdown の `<base>` にするフォルダ。ローカルのファイルのときだけ渡す (None なら `<base>` を置かない)。
     pub base_dir: Option<PathBuf>,
+    /// Markdown の HTML から手元のファイルを参照してよいか ([`RenderOptions::local_files`])。
+    pub markdown_local_files: bool,
 }
 
 impl Default for OpenOptions {
@@ -527,6 +539,7 @@ impl Default for OpenOptions {
             markdown_line_numbers: true,
             markdown_html: "safe".to_owned(),
             base_dir: None,
+            markdown_local_files: true,
         }
     }
 }
@@ -602,6 +615,7 @@ pub fn open_markdown(
         line_numbers: options.markdown_line_numbers,
         html_mode: HtmlMode::normalize(&options.markdown_html),
         nonce: None,
+        local_files: options.markdown_local_files,
     };
     let doc = preview::render_html(
         &decode_text(&data),

@@ -12,7 +12,7 @@ use crate::backends::{SshLibView, View, windows_unsafe_part};
 use crate::config::{McpPlace, Resource, ResourceType};
 use crate::model::OpenContext;
 use crate::opener::{self, OpenOptions, OpenedWith};
-use crate::osdep::Os;
+use crate::osdep::{Env, Os};
 use crate::preview::HtmlMode;
 use crate::proc::{BackendError, Failure, Interaction};
 
@@ -119,14 +119,14 @@ fn canonical(os: Os, path: &Path) -> io::Result<String> {
     })
 }
 
-/// 手元の「開いてよいフォルダ」。空と `~` はホーム、相対パスはホームから。
-fn local_root(ctx: &OpenContext, res: &Resource) -> PathBuf {
-    let p = res.path.trim();
-    let home = &ctx.env.home;
+/// 手元の「開いてよいフォルダ」の欄の値が指すフォルダ。空と `~` はホーム、相対パスはホームから。
+pub fn local_folder(path: &str, os: Os, env: &Env) -> PathBuf {
+    let p = path.trim();
+    let home = &env.home;
     if p.is_empty() || p == "~" {
         return home.clone();
     }
-    let rest = p.strip_prefix("~/").or_else(|| match ctx.os {
+    let rest = p.strip_prefix("~/").or_else(|| match os {
         Os::Windows => p.strip_prefix("~\\"),
         Os::Linux => None,
     });
@@ -142,7 +142,7 @@ fn local_source(ctx: &OpenContext, res: &Resource, path: &str) -> Result<(Source
     if !style.is_absolute(path) {
         return refused(NOT_ABSOLUTE);
     }
-    let folder = local_root(ctx, res);
+    let folder = local_folder(&res.path, ctx.os, &ctx.env);
     let root = canonical(ctx.os, &folder)
         .map_err(|e| BackendError(format!("開いてよいフォルダ {}: {e}", folder.display())))?;
     if ctx.os == Os::Windows && !policy::windows_request_allowed(&root, path) {
@@ -238,6 +238,8 @@ fn open_markdown(
         }
         Source::Remote { view, rel } => {
             options.base_dir = None;
+            // 接続先の文書なので、手元のファイルやネットワークの場所は参照させない。
+            options.markdown_local_files = false;
             view.fetch(rel)?
         }
     };

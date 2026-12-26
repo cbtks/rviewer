@@ -262,8 +262,8 @@ fn check_refusals(f: &Fixture) {
 
 fn check_user_added_text(f: &Fixture) {
     // 表に足した、初期値に無い種類でも、中身がテキストならコマンドで開く
-    f.write("t.tcl", b"puts hi");
-    let out = f.open_path(&f.path("t.tcl"), Some(&[".tcl"]), &options());
+    f.write("t.nim", b"puts hi");
+    let out = f.open_path(&f.path("t.nim"), Some(&[".nim"]), &options());
     assert!(matches!(out, Outcome::Opened { .. }), "{out:?}");
     assert!(matches!(f.one(), Call::Spawn(_)));
 }
@@ -339,9 +339,9 @@ fn special_files_are_refused_without_reading() {
 #[test]
 fn text_is_never_given_to_the_associated_app() {
     let f = Fixture::remote(Os::Linux, true, true);
-    for name in ["a.desktop", "a.sh", "a.bat", "noext", "a.tcl"] {
+    for name in ["a.desktop", "a.sh", "a.bat", "noext", "a.nim"] {
         f.write(name, b"echo");
-        let out = f.open_path(&f.path(name), Some(&[".tcl"]), &options());
+        let out = f.open_path(&f.path(name), Some(&[".nim"]), &options());
         assert!(matches!(out, Outcome::Refused(_)), "{name}: {out:?}");
         assert_eq!(f.rec.take(), []);
     }
@@ -437,6 +437,24 @@ fn raw_markdown_setting_is_rendered_safe() {
         let html = walk(&f.cache.join("html"));
         let html = fs::read_to_string(&html[0]).unwrap();
         assert!(html.contains("Content-Security-Policy"), "{html}");
+    }
+}
+
+#[test]
+fn remote_markdown_may_not_load_local_files() {
+    let remote = Fixture::remote(Os::Linux, false, false);
+    for (f, local) in [(Fixture::local(false), true), (remote, false)] {
+        f.write("a.md", b"![x](//host/x.png)");
+        f.open("a.md");
+        let Call::Browser(_) = f.one() else { panic!() };
+        let html = walk(&f.cache.join("html"));
+        let html = fs::read_to_string(&html[0]).unwrap();
+        assert_eq!(html.contains("img-src * data: file:;"), local, "{html}");
+        assert_eq!(
+            html.contains("img-src http: https: data:;"),
+            !local,
+            "{html}"
+        );
     }
 }
 

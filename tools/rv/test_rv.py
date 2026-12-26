@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -142,6 +143,30 @@ class CommandLineTest(Base):
         self.assertEqual(load_module().DEFAULT_EXTENSIONS, re.findall(r'"(\.[^"]+)"', table))
 
 
+@unittest.skipUnless(UNIX and shutil.which("make"), "make が要る")
+class MakeTest(Base):
+    def make(self, target):
+        return subprocess.run(
+            ["make", "--no-print-directory", "-C", os.path.join(HERE, "..", ".."), target,
+             "PREFIX=" + self.tmp],
+            capture_output=True, env=self.env, timeout=60)
+
+    def test_does_not_touch_another_rv(self):
+        path = os.path.join(self.tmp, "bin", "rv")
+        self.write(path, "#!/bin/sh\n")
+        self.assertNotEqual(self.make("install-rv").returncode, 0)
+        self.assertEqual(self.make("uninstall-rv").returncode, 0)
+        self.assertEqual(self.read(path), "#!/bin/sh\n")
+
+    def test_installs_over_and_removes_its_own_rv(self):
+        path = os.path.join(self.tmp, "bin", "rv")
+        for _ in range(2):
+            self.assertEqual(self.make("install-rv").returncode, 0)
+        self.assertEqual(self.read(path), self.read(RV))
+        self.assertEqual(self.make("uninstall-rv").returncode, 0)
+        self.assertFalse(os.path.exists(path))
+
+
 class InitTest(Base):
     def test_creates_config_and_prints_advice(self):
         p = self.rv("--init")
@@ -201,6 +226,18 @@ class InitTest(Base):
         self.rv("--init", "--new-token")
         self.assertEqual(stat.S_IMODE(os.stat(self.conf_dir).st_mode), 0o755)
         self.assertEqual(stat.S_IMODE(os.stat(self.conf).st_mode), 0o600)
+
+    @unittest.skipUnless(UNIX, "unix の権限")
+    def test_tightens_permissions_of_unchanged_config(self):
+        self.write_config(extensions=[".pdf"])
+        before = self.read(self.conf)
+        os.chmod(self.conf, 0o640)
+        p = self.rv("--init")
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertIn("権限を 0600", p.out)
+        self.assertEqual(stat.S_IMODE(os.stat(self.conf).st_mode), 0o600)
+        self.assertEqual(self.read(self.conf), before)
+        self.assertNotIn("権限を 0600", self.rv("--init").out)
 
     def test_skill_without_terminal(self):
         p = self.rv("--init", "--skill")

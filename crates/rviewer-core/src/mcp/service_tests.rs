@@ -766,6 +766,35 @@ fn opens_through_the_forwarded_port_and_reconnects() {
 }
 
 #[test]
+fn restarts_while_a_download_is_stalled() {
+    let f = Fx::remote();
+    let port = f.listen();
+    // 開く処理の最初の SFTP の操作を止めて、接続を使っている状態にする。
+    let stall = Duration::from_secs(15);
+    f.ssh().knobs().lock().unwrap().delay_once = Some(stall);
+    let body = call_body(&f.file("a.txt"));
+    let bearer = format!("Bearer {TOKEN}");
+    let mut request = format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n");
+    for (k, v) in headers(&bearer) {
+        request.push_str(&format!("{k}: {v}\r\n"));
+    }
+    request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    let mut open = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    open.write_all(request.as_bytes()).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while f.ssh().knobs().lock().unwrap().delay_once.is_some() {
+        assert!(Instant::now() < deadline, "開く処理が始まらない");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let started = Instant::now();
+    f.start(2);
+    assert_eq!(f.events.listening(), port);
+    assert!(started.elapsed() < stall / 2, "{:?}", started.elapsed());
+    assert!(f.rec.calls().is_empty(), "開く処理は、まだ止まっている");
+}
+
+#[test]
 fn retries_a_refused_forward_and_a_missing_config() {
     let f = Fx::remote();
     f.ssh().knobs().lock().unwrap().allow_remote_forward = false;

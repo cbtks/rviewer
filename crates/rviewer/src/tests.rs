@@ -1824,7 +1824,8 @@ fn mcp_browse_writes_to_the_mcp_folder() {
     t.settle();
     t.dlg().invoke_browse();
     let (initial, done) = t.picker.calls.borrow_mut().pop().unwrap();
-    assert_eq!(initial, "~");
+    // `~` は、解決したフォルダにして渡す
+    assert_eq!(initial, t.tmp.path().join("home").to_string_lossy());
     // 選んでいる間に種類を変えても、入れる先は変わらない
     t.click_el(&t.radio(0));
     t.settle();

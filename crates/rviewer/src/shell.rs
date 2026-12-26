@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use rviewer_core::appearance::resolve_dark;
 use rviewer_core::config::{Config, ResourceType};
 use rviewer_core::mcp::McpSink;
+use rviewer_core::mcp::open::local_folder;
 use rviewer_core::model::{
     App, AskId, Backend, Check, Command, ContextItem, ContextMenu, Icon, Input, Job, McpPanel,
     McpStatus, Pane, Request, Row, RowsChange, Update, check_form, url_judgement,
@@ -760,7 +761,13 @@ impl Shell {
             // ほかの欄には「参照...」が無い
             _ => return,
         };
-        let initial = initial.trim().to_owned();
+        let mut initial = initial.trim().to_owned();
+        if kind == ResourceType::Mcp {
+            // `~` や相対パスは、開くときと同じフォルダにして渡す。
+            initial = local_folder(&initial, self.deps.os, &self.deps.env)
+                .to_string_lossy()
+                .into_owned();
+        }
         self.pick_serial += 1;
         let serial = self.pick_serial;
         let me = self.me.clone();

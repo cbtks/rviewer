@@ -945,6 +945,7 @@ impl App {
     // ================================================================ MCP のリソース
     fn open_options(&self) -> OpenOptions {
         OpenOptions {
+            markdown_local_files: true,
             memo_command: self.cfg.memo_command.clone(),
             markdown_line_numbers: self.cfg.markdown_line_numbers,
             markdown_html: self.cfg.markdown_html.clone(),

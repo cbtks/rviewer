@@ -12,6 +12,7 @@
 
 use crate::config::{McpPlace, Resource, ResourceType};
 use crate::gitrepo;
+use crate::mcp::open::local_folder;
 use crate::osdep::{Env, Os};
 
 use super::resources::{default_name, expand_user};
@@ -158,8 +159,8 @@ pub fn check(
                     other.display_name()
                 ));
             }
-            missing = place == McpPlace::Local
-                && !std::path::Path::new(&expand_user(&res.path, env)).is_dir();
+            // 相対パスは、開くときと同じくホームから。
+            missing = place == McpPlace::Local && !local_folder(&res.path, os, env).is_dir();
         }
     }
     if res.name.is_empty() {
@@ -506,6 +507,25 @@ mod tests {
         };
         assert_eq!(resource.path, "~/nothing");
         assert!(message.contains("~/nothing"));
+    }
+
+    #[test]
+    fn mcp_relative_folder_is_looked_up_from_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("in-home")).unwrap();
+        let e = env(tmp.path());
+        let mut f = mcp_form(McpPlace::Local, "", "");
+        f.mcp_path = "in-home".into();
+        assert!(matches!(
+            check(&f, None, &[], Os::current(), &e),
+            Check::Ok(_)
+        ));
+        // テストの作業フォルダにはあるが、ホームには無い。
+        f.mcp_path = "src".into();
+        assert!(matches!(
+            check(&f, None, &[], Os::current(), &e),
+            Check::ConfirmMissing { .. }
+        ));
     }
 
     #[test]
