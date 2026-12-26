@@ -19,6 +19,16 @@
 //! 右の表示を切り替える (`clear_view`) たびに世代が進み、その前に始めた仕事の結果は捨てる。
 //! ブランチ一覧の取得はリソースごとの通し番号で、古い結果で新しい一覧を上書きしない。
 //!
+//! # MCP のリソース (issue #41)
+//!
+//! - UI 層は、`App::new` の直後に [`App::set_mcp_sink`] で知らせの受け手を渡し、画面の用意ができたら
+//!   `Input::Startup` を 1 回送る。受け手は待ち受けのスレッドから呼ばれるので、[`McpMessage`] を
+//!   `invoke_from_event_loop` で UI スレッドに移し、`Input::from(message)` で渡す。
+//! - 右側の内容は `Update.mcp_panel` で返す (`Some(Some(..))` なら出す。`Some(None)` なら消して
+//!   ファイルのツリーに戻す)。
+//! - 停止は待つので、仕事 (`Job`) にして返す (「読み込み中...」は出さない)。停止が終わるまで、
+//!   同じリソースは始めない (遅れた停止が、新しい待ち受けを止めないように)。
+//!
 //! # 保存
 //!
 //! 場所・メニューの切り替えは、最後の変更の 1 秒後にまとめて保存する。リソースの変更と
@@ -33,6 +43,7 @@ use serde_json::Value;
 use crate::appearance::normalize_appearance;
 use crate::backends::View;
 use crate::config::{Config, Resource, ResourceType, normalize_markdown_html};
+use crate::mcp::{McpEvent, McpMessage, McpSink, McpState};
 use crate::opener::OpenOptions;
 use crate::placement::WindowPosition;
 use crate::proc::{Failure, Interaction};
@@ -40,6 +51,7 @@ use crate::proc::{Failure, Interaction};
 use super::files::{self, FileId, FileTree, dir_iid, parent_dir};
 use super::job::{Backend, Job, JobId, JobOutput, JobResult, panic_message};
 use super::keys::{Key, KeyCode};
+use super::mcp::{self, McpPanel, McpStatus};
 use super::resources::{self, ResId, ResourceList, branch_iid, res_iid};
 use super::tree::{Nav, Row, RowsChange, Step};
 
@@ -120,6 +132,8 @@ pub enum Command {
     AskMemoCommand,
     /// ヘルプ → rviewer について。
     About,
+    /// 選んでいる MCP のリソースの待ち受けを始め直す (F5 も同じ)。
+    Reconnect,
 }
 
 /// 問い合わせの番号。答えを問い合わせに結び付ける。
@@ -216,6 +230,14 @@ pub enum Input {
     MemoCommand(String),
     /// PageUp / PageDown で動く行数 (見えている行数)。
     PageSize(usize),
+    /// 起動した。MCP のリソースの待ち受けをすべて始める。
+    Startup,
+    /// MCP の待ち受けからの知らせ。`seq` が今のものでなければ捨てる。
+    Mcp {
+        res_id: String,
+        seq: u64,
+        event: McpEvent,
+    },
     /// 終了する。`geometry` は `WxH` (空なら保存しない)、`sash` は分割の位置 (負なら保存しない)、
     /// `position` は窓の位置 (`None` なら前に保存した値を残す)。
     Quit {
@@ -223,6 +245,16 @@ pub enum Input {
         sash: i64,
         position: Option<WindowPosition>,
     },
+}
+
+impl From<McpMessage> for Input {
+    fn from(m: McpMessage) -> Input {
+        Input::Mcp {
+            res_id: m.res_id,
+            seq: m.seq,
+            event: m.event,
+        }
+    }
 }
 
 /// モデルの出力。変わらなかった項目は `None` / 空。
@@ -244,6 +276,8 @@ pub struct Update {
     /// 別スレッドで実行する仕事。
     pub jobs: Vec<Job>,
     pub context_menu: Option<ContextMenu>,
+    /// MCP のリソースの右側の表示が変わった。内側の `None` は消す (ファイルのツリーに戻す)。
+    pub mcp_panel: Option<Option<McpPanel>>,
     /// 外観を選んだ (`system` / `light` / `dark`)。
     pub appearance: Option<String>,
     /// 設定を保存した。
@@ -298,8 +332,34 @@ struct Pending {
     res: Option<Resource>,
 }
 
+/// 問い合わせに答えを受けた後にすること。
+enum Then {
+    /// 同じ仕事をやり直す。
+    Retry(Box<Pending>),
+    /// MCP の待ち受けを始め直す。
+    Listen,
+    /// MCP の開く処理の問い合わせ。答えを覚えるだけ (待ち受けは続いている)。
+    Remember,
+}
+
+/// 始めた MCP の待ち受け。
+struct McpRun {
+    /// この値の知らせだけを受け取る。0 はまだ始めていない (停止を待っている)。
+    seq: u64,
+    state: McpState,
+}
+
+/// 終わるのを待っている停止。
+#[derive(Default)]
+struct McpStopping {
+    /// 終わったら始める。
+    restart: bool,
+    /// 終わったら接続とパスワードを捨てる。
+    drop_connection: bool,
+}
+
 struct Ask {
-    pending: Pending,
+    then: Then,
     res_id: String,
     fingerprint: String,
 }
@@ -324,6 +384,16 @@ pub struct App {
     pending: HashMap<JobId, Pending>,
     next_ask: AskId,
     asks: HashMap<AskId, Ask>,
+    mcp_sink: McpSink,
+    /// MCP の開始の通し番号 (全部のリソースで共通)。
+    next_mcp_seq: u64,
+    mcp_runs: HashMap<String, McpRun>,
+    /// 停止の仕事と、そのリソース。`busy` には数えない。
+    mcp_stop_jobs: HashMap<JobId, String>,
+    mcp_stopping: HashMap<String, McpStopping>,
+    /// 最後に UI に渡した右側の表示。
+    shown_panel: Option<McpPanel>,
+    quitting: bool,
     status: Status,
     location: String,
     now: u64,
@@ -357,6 +427,13 @@ impl App {
             pending: HashMap::new(),
             next_ask: 1,
             asks: HashMap::new(),
+            mcp_sink: Arc::new(|_| {}),
+            next_mcp_seq: 1,
+            mcp_runs: HashMap::new(),
+            mcp_stop_jobs: HashMap::new(),
+            mcp_stopping: HashMap::new(),
+            shown_panel: None,
+            quitting: false,
             status: Status {
                 text: IDLE_STATUS.to_owned(),
                 error: false,
@@ -375,7 +452,24 @@ impl App {
         app
     }
 
+    /// MCP の知らせの受け手を設定する。`Input::Startup` より前に呼ぶ (呼ばなければ知らせは捨てる)。
+    pub fn set_mcp_sink(&mut self, sink: McpSink) {
+        self.mcp_sink = sink;
+    }
+
     // ================================================================ 参照
+    /// 右側に出す MCP のリソースの内容。MCP のリソースを選んでいなければ `None`。
+    pub fn mcp_panel(&self) -> Option<McpPanel> {
+        let res = self.res.selected_resource(&self.cfg)?;
+        (res.kind == ResourceType::Mcp)
+            .then(|| mcp::panel(res, self.mcp_runs.get(&res.id).map(|r| &r.state)))
+    }
+
+    /// 問い合わせ `ask` が、まだ答えを待っているか (false のダイアログは出さなくてよい)。
+    pub fn is_ask_pending(&self, ask: AskId) -> bool {
+        self.asks.contains_key(&ask)
+    }
+
     pub fn config(&self) -> &Config {
         &self.cfg
     }
@@ -458,9 +552,12 @@ impl App {
                 if !v.is_empty() {
                     self.cfg.memo_command = v.to_owned();
                     self.save_now();
+                    self.update_mcp_options();
                 }
             }
             Input::PageSize(n) => self.page = n.max(1),
+            Input::Startup => self.start_all_mcp(),
+            Input::Mcp { res_id, seq, event } => self.mcp_event(&res_id, seq, event),
             Input::Quit {
                 geometry,
                 sash,
@@ -482,6 +579,11 @@ impl App {
         if sel != self.revealed_files {
             self.out.reveal_files = sel.as_deref().and_then(|s| self.files.tree.row_index(s));
             self.revealed_files = sel;
+        }
+        let panel = self.mcp_panel();
+        if panel != self.shown_panel {
+            self.out.mcp_panel = Some(panel.clone());
+            self.shown_panel = panel;
         }
         std::mem::take(&mut self.out)
     }
@@ -556,6 +658,8 @@ impl App {
             self.cfg.window_position = position;
         }
         self.save_now();
+        // この後に停止の仕事が終わっても、始め直さない。
+        self.quitting = true;
         self.backend.close_all();
         self.out.exit = true;
     }
@@ -580,13 +684,16 @@ impl App {
     }
 
     fn job_done(&mut self, r: JobResult) {
+        if let Some(rid) = self.mcp_stop_jobs.remove(&r.id) {
+            return self.mcp_stopped(&rid);
+        }
         let had = self.pending.contains_key(&r.id);
         self.job_done_inner(r);
         // 結果を捨てた (世代が古い、リソースが消えた) などで、仕事が全部終わったのに
         // 「読み込み中...」や進行中の文言が残ったら、中立の文言に戻す。
         if had
             && self.busy == 0
-            && self.asks.is_empty()
+            && !self.asks.values().any(|a| matches!(a.then, Then::Retry(_)))
             && (self.progress_status || self.status.text == IDLE_STATUS_BUSY)
         {
             self.set_status(IDLE_STATUS, false);
@@ -732,10 +839,20 @@ impl App {
             self.show_error(i.to_string());
             return;
         };
+        self.ask(&res, &i, Then::Retry(Box::new(p)));
+    }
+
+    fn ask(&mut self, res: &Resource, i: &Interaction, then: Then) {
         let ask = self.next_ask;
         self.next_ask += 1;
+        // どの MCP のリソースの接続かを、文言に入れる (利用者の操作と関係なく出るため)。
+        let about = if res.kind == ResourceType::Mcp {
+            format!("MCP のリソース「{}」の接続です。\n", res.display_name())
+        } else {
+            String::new()
+        };
         let mut fingerprint = String::new();
-        match &i {
+        match i {
             Interaction::UnknownHostKey {
                 host,
                 key_type,
@@ -746,7 +863,7 @@ impl App {
                     ask,
                     title: "ホスト鍵の確認".to_owned(),
                     message: format!(
-                        "{host} のホスト鍵は未登録です。\n\n{key_type}\n{fp}\n\n\
+                        "{about}{host} のホスト鍵は未登録です。\n\n{key_type}\n{fp}\n\n\
                          この鍵を信頼して接続しますか?\n(rviewer の known_hosts に記録します)"
                     ),
                     host: host.clone(),
@@ -763,7 +880,7 @@ impl App {
                 self.out.requests.push(Request::AskPassword {
                     ask,
                     title: "SSH 認証".to_owned(),
-                    prompt: format!("{}\n{guide}", res.host),
+                    prompt: format!("{about}{}\n{guide}", res.host),
                     retry: *retry,
                 });
             }
@@ -771,19 +888,33 @@ impl App {
         self.asks.insert(
             ask,
             Ask {
-                pending: p,
-                res_id: res.id,
+                then,
+                res_id: res.id.clone(),
                 fingerprint,
             },
         );
     }
 
     fn resume(&mut self, a: Ask) {
-        // 尋ねている間に表示が切り替わっていたら、やり直さない。
-        if a.pending.gen_.is_some_and(|g| g != self.gen_) {
-            return;
+        match a.then {
+            Then::Retry(p) => {
+                // 尋ねている間に表示が切り替わっていたら、やり直さない。
+                if p.gen_.is_some_and(|g| g != self.gen_) {
+                    return;
+                }
+                self.submit(*p);
+            }
+            Then::Listen => self.listen(&a.res_id),
+            Then::Remember => {
+                if let Some(res) = self.cfg.get(&a.res_id) {
+                    let text = format!(
+                        "{}: 接続の確認が済みました。ファイルを開くよう、もう一度頼んでください",
+                        res.display_name()
+                    );
+                    self.set_status(text, false);
+                }
+            }
         }
-        self.submit(a.pending);
     }
 
     fn answer_password(&mut self, ask: AskId, password: Option<String>) {
@@ -809,6 +940,159 @@ impl App {
         }
         self.backend.accept_host_key(&a.res_id, &a.fingerprint);
         self.resume(a);
+    }
+
+    // ================================================================ MCP のリソース
+    fn open_options(&self) -> OpenOptions {
+        OpenOptions {
+            memo_command: self.cfg.memo_command.clone(),
+            markdown_line_numbers: self.cfg.markdown_line_numbers,
+            markdown_html: self.cfg.markdown_html.clone(),
+            base_dir: None,
+        }
+    }
+
+    fn update_mcp_options(&mut self) {
+        self.backend.set_mcp_options(&self.open_options());
+    }
+
+    fn start_all_mcp(&mut self) {
+        let ids: Vec<String> = self
+            .cfg
+            .resources
+            .iter()
+            .filter(|r| r.kind == ResourceType::Mcp)
+            .map(|r| r.id.clone())
+            .collect();
+        for id in ids {
+            self.listen(&id);
+        }
+    }
+
+    /// MCP のリソースの待ち受けを始める (動いていれば始め直す)。停止を待っていれば、終わってから始める。
+    fn listen(&mut self, rid: &str) {
+        let Some(res) = self
+            .cfg
+            .get(rid)
+            .filter(|r| r.kind == ResourceType::Mcp)
+            .cloned()
+        else {
+            return;
+        };
+        if self.quitting {
+            return;
+        }
+        self.discard_mcp_asks(rid);
+        let seq = match self.mcp_stopping.get_mut(rid) {
+            Some(s) => {
+                s.restart = true;
+                0
+            }
+            None => {
+                let seq = self.next_mcp_seq;
+                self.next_mcp_seq += 1;
+                seq
+            }
+        };
+        self.mcp_runs.insert(
+            rid.to_owned(),
+            McpRun {
+                seq,
+                state: McpState::Connecting,
+            },
+        );
+        self.res.set_mcp_status(rid, McpStatus::Connecting);
+        if seq != 0 {
+            let options = self.open_options();
+            self.backend
+                .start_mcp(&res, seq, &options, self.mcp_sink.clone());
+        }
+    }
+
+    /// MCP の待ち受けを止める。停止は仕事にする。`drop_connection` なら、止まった後 (始めていなければ
+    /// すぐ) に、接続とパスワードを捨てる。
+    fn unlisten(&mut self, rid: &str, drop_connection: bool) {
+        self.discard_mcp_asks(rid);
+        let running = self.mcp_runs.remove(rid).is_some();
+        if let Some(s) = self.mcp_stopping.get_mut(rid) {
+            s.restart = false;
+            s.drop_connection |= drop_connection;
+        } else if running {
+            let id = self.next_job;
+            self.next_job += 1;
+            let backend = self.backend.clone();
+            let r = rid.to_owned();
+            let work: Work = Arc::new(move || {
+                backend.stop_mcp(&r);
+                Ok(JobOutput::Done)
+            });
+            self.out.jobs.push(Job::new(id, work));
+            self.mcp_stop_jobs.insert(id, rid.to_owned());
+            self.mcp_stopping.insert(
+                rid.to_owned(),
+                McpStopping {
+                    restart: false,
+                    drop_connection,
+                },
+            );
+        } else if drop_connection {
+            self.backend.drop_resource(rid);
+        }
+    }
+
+    fn mcp_stopped(&mut self, rid: &str) {
+        let Some(s) = self.mcp_stopping.remove(rid) else {
+            return;
+        };
+        if s.drop_connection {
+            self.backend.drop_resource(rid);
+        }
+        if s.restart {
+            self.listen(rid);
+        }
+    }
+
+    /// 答えを待っている MCP の問い合わせを捨てる (後から答えても何もしない)。
+    fn discard_mcp_asks(&mut self, rid: &str) {
+        self.asks
+            .retain(|_, a| a.res_id != rid || matches!(a.then, Then::Retry(_)));
+    }
+
+    fn mcp_event(&mut self, rid: &str, seq: u64, event: McpEvent) {
+        if self.mcp_runs.get(rid).is_none_or(|r| r.seq != seq) {
+            return; // 始め直す前や、削除したリソースの知らせ
+        }
+        match event {
+            McpEvent::State(state) => {
+                self.res.set_mcp_status(rid, McpStatus::of(Some(&state)));
+                if let McpState::NeedsAction(i) = &state {
+                    self.mcp_ask(rid, i, Then::Listen);
+                }
+                if let Some(run) = self.mcp_runs.get_mut(rid) {
+                    run.state = state;
+                }
+            }
+            McpEvent::Opened { name, how } => self.set_status(how.status_text(&name), false),
+            // 頼んだのは利用者の操作とは限らないので、ダイアログは出さない。
+            McpEvent::Refused(why) | McpEvent::Failed(why) => {
+                self.set_status(first_line(&why).to_owned(), true);
+            }
+            McpEvent::Interaction(i) => self.mcp_ask(rid, &i, Then::Remember),
+        }
+    }
+
+    /// 同じリソースのダイアログは、重ねて出さない。
+    fn mcp_ask(&mut self, rid: &str, i: &Interaction, then: Then) {
+        if let Some(a) = self.asks.values_mut().find(|a| a.res_id == rid) {
+            // 答えを覚えるだけの問い合わせの間に、待ち受けにも要ると分かった。
+            if matches!(then, Then::Listen) {
+                a.then = then;
+            }
+            return;
+        }
+        if let Some(res) = self.cfg.get(rid).cloned() {
+            self.ask(&res, i, then);
+        }
     }
 
     // ================================================================ キー
@@ -1059,6 +1343,10 @@ impl App {
                     self.load_branches(&res, true);
                 }
             }
+            // ファイルの一覧は持たない。右側には `McpPanel` を出す。
+            ResId::Resource(_) if res.kind == ResourceType::Mcp => {
+                self.clear_view(res.display_name());
+            }
             ResId::Resource(_) => self.show_view(&res, "", None),
             ResId::Branch(_, branch) => {
                 let branch = branch.to_owned();
@@ -1135,6 +1423,7 @@ impl App {
         self.cfg.add(res);
         self.save_now();
         self.repopulate(Some(&id));
+        self.listen(&id);
     }
 
     fn resource_edited(&mut self, new: Resource) {
@@ -1143,28 +1432,48 @@ impl App {
         };
         // 接続を捨てるのは接続先が変わったときだけ (フォルダだけの編集では、接続と記憶したパスワードを残す)。
         // 保存した場所は、フォルダが変わったときも捨てる。
-        let connection_changed = (new.kind, &new.host, &new.port, &new.url)
-            != (old.kind, &old.host, &old.port, &old.url);
+        let connection_changed = (new.kind, &new.host, &new.port, &new.url, new.mcp_place)
+            != (old.kind, &old.host, &old.port, &old.url, old.mcp_place);
         let changed = connection_changed || new.path != old.path;
+        let was_mcp = old.kind == ResourceType::Mcp;
+        let is_mcp = new.kind == ResourceType::Mcp;
         let id = new.id.clone();
         self.cfg.replace(new);
         if changed {
             self.cfg.locations.remove(&id);
         }
-        if connection_changed {
-            self.backend.drop_resource(&id);
+        if was_mcp && is_mcp {
+            if connection_changed {
+                self.unlisten(&id, true); // 停止、接続を捨てる、開始の順
+            }
+        } else {
+            if was_mcp {
+                self.unlisten(&id, false);
+            }
+            if connection_changed {
+                self.backend.drop_resource(&id);
+            }
         }
         self.save_now();
         self.clear_view(String::new());
         self.repopulate(Some(&id));
+        // 名前だけの変更では、始め直さない。
+        if is_mcp && changed {
+            self.listen(&id);
+        }
     }
 
     fn resource_removed(&mut self, id: &str) {
-        if self.cfg.get(id).is_none() {
+        let Some(old) = self.cfg.get(id) else {
             return;
-        }
+        };
+        let was_mcp = old.kind == ResourceType::Mcp;
         self.cfg.remove(id);
-        self.backend.drop_resource(id);
+        if was_mcp {
+            self.unlisten(id, true);
+        } else {
+            self.backend.drop_resource(id);
+        }
         self.save_now();
         self.clear_view(String::new());
         self.repopulate(None);
@@ -1173,6 +1482,10 @@ impl App {
     /// リソースの行を作り直し、`select` の行を選ぶ。
     fn repopulate(&mut self, select: Option<&str>) {
         self.res.populate(&self.cfg);
+        for (rid, run) in &self.mcp_runs {
+            self.res
+                .set_mcp_status(rid, McpStatus::of(Some(&run.state)));
+        }
         if let Some(rid) = select {
             let iid = res_iid(rid);
             self.select_row(Pane::Resources, &iid);
@@ -1339,12 +1652,7 @@ impl App {
         let Some(view) = self.view.clone() else {
             return;
         };
-        let options = OpenOptions {
-            memo_command: self.cfg.memo_command.clone(),
-            markdown_line_numbers: self.cfg.markdown_line_numbers,
-            markdown_html: self.cfg.markdown_html.clone(),
-            base_dir: None,
-        };
+        let options = self.open_options();
         let name = rel.rsplit('/').next().unwrap_or("").to_owned();
         let backend = self.backend.clone();
         let r = rel.clone();
@@ -1370,9 +1678,20 @@ impl App {
         }
     }
 
+    /// 選んでいる MCP のリソースの待ち受けを始め直す。
+    fn reconnect(&mut self) {
+        if let Some(s) = self.selected_resource() {
+            self.listen(&s.id); // MCP 以外は何もしない
+        }
+    }
+
     /// 再読み込み (F5)。git は表示中のブランチを fetch し直す。ブランチ一覧は右クリックで取り直す。
+    /// MCP のリソースを選んでいれば「再接続」。
     fn refresh(&mut self) {
         let sel = self.selected_resource();
+        if sel.as_ref().is_some_and(|s| s.kind == ResourceType::Mcp) {
+            return self.reconnect();
+        }
         let Some(res) = self.cur_res.clone() else {
             // 表示が無いときだけ、選んでいる git リソースのブランチ一覧を取り直す。
             if let Some(s) = sel
@@ -1413,6 +1732,7 @@ impl App {
     // ================================================================ メニュー
     fn command(&mut self, c: Command) {
         match c {
+            Command::Reconnect => self.reconnect(),
             Command::Add => self.out.requests.push(Request::AddResource),
             Command::Edit => {
                 if let Some(r) = self.selected_resource() {
@@ -1447,11 +1767,13 @@ impl App {
             Command::ToggleMarkdownLineNumbers => {
                 self.cfg.markdown_line_numbers = !self.cfg.markdown_line_numbers;
                 self.schedule_save();
+                self.update_mcp_options();
             }
             Command::SetMarkdownHtml(v) => {
                 self.cfg.markdown_html =
                     normalize_markdown_html(Some(&Value::String(v))).to_owned();
                 self.schedule_save();
+                self.update_mcp_options();
             }
             Command::SetAppearance(v) => {
                 let a = normalize_appearance(Some(&v));

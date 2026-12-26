@@ -13,6 +13,7 @@ use crate::config::{Config, Resource, ResourceType};
 use crate::gitrepo;
 use crate::osdep::{Env, Os};
 
+use super::mcp::McpStatus;
 use super::tree::{Icon, Node, Tree};
 
 /// 読み込み前の目印の行の id の末尾。
@@ -195,6 +196,17 @@ impl ResourceList {
                 .collect();
         self.tree.clear();
         self.tree.set_children(None, nodes);
+    }
+
+    /// MCP のリソースの行に、状態を出す。選択と開閉は変えない。
+    pub fn set_mcp_status(&mut self, rid: &str, status: McpStatus) {
+        if let Some(node) = self.tree.node_mut(&res_iid(rid)) {
+            let kind = kind_label(ResourceType::Mcp);
+            node.secondary = match status {
+                McpStatus::Stopped => kind.to_owned(),
+                s => format!("{kind}: {}", s.label()),
+            };
+        }
     }
 
     /// 選んでいる行のリソース (ブランチの行ならその親のリソース)。

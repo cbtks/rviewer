@@ -1,0 +1,114 @@
+//! MCP のリソースの状態の見せ方 (issue #41)。行に出す短い状態と、右側に出す内容 ([`McpPanel`])。
+//!
+//! 待ち受けの開始と停止、知らせの扱いは `app` が行う。ここは通信もしない値の組み立てだけ。
+//! トークンは、モデルには届かない。
+
+use crate::config::{McpPlace, Resource};
+use crate::mcp::McpState;
+use crate::proc::Interaction;
+
+/// MCP のリソースの状態 (画面の色分けに使う)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpStatus {
+    /// 始める前 (`Input::Startup` の前)。
+    Stopped,
+    Connecting,
+    Waiting,
+    Listening,
+    Disconnected,
+    NeedsAction,
+    Error,
+}
+
+impl McpStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            McpStatus::Stopped => "停止中",
+            McpStatus::Connecting => "接続中",
+            McpStatus::Waiting => "準備待ち",
+            McpStatus::Listening => "待ち受け中",
+            McpStatus::Disconnected => "切断",
+            McpStatus::NeedsAction => "操作待ち",
+            McpStatus::Error => "エラー",
+        }
+    }
+
+    pub(super) fn of(state: Option<&McpState>) -> McpStatus {
+        match state {
+            None => McpStatus::Stopped,
+            Some(McpState::Connecting) => McpStatus::Connecting,
+            Some(McpState::Waiting { .. }) => McpStatus::Waiting,
+            Some(McpState::Listening { .. }) => McpStatus::Listening,
+            Some(McpState::Disconnected { .. }) => McpStatus::Disconnected,
+            Some(McpState::NeedsAction(_)) => McpStatus::NeedsAction,
+            Some(McpState::Error { .. }) => McpStatus::Error,
+        }
+    }
+}
+
+/// MCP のリソースを選んでいる間、右側 (ファイルのツリーの場所) に出す内容。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPanel {
+    pub res_id: String,
+    /// リソースの表示名。
+    pub title: String,
+    /// 待ち受ける場所 (「ローカル」か「SSH: 接続先」)。
+    pub place: String,
+    pub status: McpStatus,
+    /// 状態の文言 (「待ち受け中」など)。
+    pub state: String,
+    /// 理由。無ければ空。
+    pub reason: String,
+    /// 分かっていれば、ポート。
+    pub port: Option<u16>,
+    /// 開いてよいフォルダ。
+    pub folder: String,
+    /// 次にすること。無ければ空。
+    pub guide: String,
+}
+
+pub(super) fn panel(res: &Resource, state: Option<&McpState>) -> McpPanel {
+    let status = McpStatus::of(state);
+    let port = match state {
+        Some(McpState::Listening { port }) => Some(*port),
+        Some(McpState::Disconnected { port, .. }) => *port,
+        _ => None,
+    };
+    let reason = match state {
+        Some(McpState::Waiting { .. }) => "rv の設定 (rv.json) がありません".to_owned(),
+        Some(McpState::Disconnected { reason, .. } | McpState::Error { reason }) => reason.clone(),
+        Some(McpState::NeedsAction(Interaction::NeedPassword { .. })) => {
+            "パスワードの入力が必要です".to_owned()
+        }
+        Some(McpState::NeedsAction(Interaction::UnknownHostKey { .. })) => {
+            "ホスト鍵の確認が必要です".to_owned()
+        }
+        _ => String::new(),
+    };
+    let guide = match status {
+        McpStatus::Waiting => {
+            "Claude Code が動くコンピューターで rv --init を実行してください。実行すると、自動で待ち受けを始めます。"
+        }
+        McpStatus::Disconnected => "自動で接続し直します。",
+        McpStatus::NeedsAction => "「再接続」を押すと、もう一度尋ねます。",
+        McpStatus::Error => "原因を直してから「再接続」を押してください。",
+        _ => "",
+    };
+    McpPanel {
+        res_id: res.id.clone(),
+        title: res.display_name(),
+        place: match res.mcp_place {
+            Some(McpPlace::Ssh) => format!("SSH: {}", res.host),
+            _ => "ローカル".to_owned(),
+        },
+        status,
+        state: status.label().to_owned(),
+        reason,
+        port,
+        folder: match res.path.trim() {
+            "" => "~".to_owned(),
+            p => p.to_owned(),
+        },
+        guide: guide.to_owned(),
+    }
+}
