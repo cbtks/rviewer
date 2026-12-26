@@ -9,18 +9,18 @@
 //!   `..` は根を越えない。realpath / readlink が返すパスも POSIX 形式 (先頭は `/`) になる。
 //! - サーバーは専用のスレッドと tokio のランタイムで動く。呼び出し側は同期のテストでもよい。`Drop` で止まる。
 //! - [`Knobs`] を実行中に書き換えて、認証、posix-rename、rename の失敗、stat の書き換え、遅延、
-//!   direct-tcpip (踏み台)、切断を切り替える。
+//!   direct-tcpip (踏み台)、リモート ポート転送 (rviewer で足した)、切断を切り替える。
 //! - パーミッションは Unix では本物のファイルの mode。Windows では仮想の表に持つ (どちらも同じ結果になる)。
 //!   Windows では symlink / readlink は使えない (`OpUnsupported`)。
 //! - [`SftpEnv`] は、サーバー、ホスト鍵、クライアントの鍵、一時の `home/.ssh` (config と known_hosts)、
 //!   それを指す [`Env`] をまとめたもの。本物の `~/.ssh` と `SSH_AUTH_SOCK` には触れない。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use russh::keys::ssh_key::LineEnding;
@@ -33,7 +33,9 @@ use russh_sftp::protocol::{
     Version,
 };
 use sha1::{Digest, Sha1};
+use tokio::net::TcpListener;
 use tokio::sync::{broadcast, oneshot};
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::osdep::Env;
 
@@ -69,6 +71,10 @@ pub struct Knobs {
     pub delay_once: Option<Duration>,
     /// direct-tcpip (ProxyJump) の転送を許すか。
     pub allow_forward: bool,
+    /// リモート ポート転送 (tcpip-forward) を許すか (rviewer で足した)。
+    pub allow_remote_forward: bool,
+    /// 転送のために、いま待ち受けているポート (rviewer で足した)。
+    pub remote_forwards: Vec<u16>,
     /// true なら sftp サブシステムの要求を断る (認証の後の失敗の模擬。rviewer で足した)。
     pub refuse_sftp: bool,
     /// stat が返す uid / gid (本物のファイルの持ち主ではなく、これを返す)。
@@ -98,6 +104,8 @@ impl Knobs {
             delay: Duration::ZERO,
             delay_once: None,
             allow_forward: false,
+            allow_remote_forward: false,
+            remote_forwards: Vec::new(),
             refuse_sftp: false,
             uid: 1000,
             gid: 1000,
@@ -126,6 +134,10 @@ struct Shared {
     modes: Mutex<HashMap<PathBuf, u32>>,
     /// 接続を切る合図。各接続は、閉じてから、受け取ったものを捨てる。
     kill: broadcast::Sender<std::sync::mpsc::Sender<()>>,
+    /// サーバーのランタイム (rviewer で足した)。
+    runtime: OnceLock<tokio::runtime::Handle>,
+    /// 認証が済んだ接続 (キーは接続の番号。rviewer で足した)。
+    sessions: Mutex<HashMap<u64, russh::server::Handle>>,
 }
 
 /// 動いている試験用のサーバー。`Drop` で止める。
@@ -155,6 +167,8 @@ impl SftpServer {
             knobs: Arc::new(Mutex::new(Knobs::new(user, password))),
             modes: Mutex::new(HashMap::new()),
             kill,
+            runtime: OnceLock::new(),
+            sessions: Mutex::new(HashMap::new()),
         });
         let (port_tx, port_rx) = std::sync::mpsc::channel();
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -220,6 +234,33 @@ impl SftpServer {
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
             "接続が閉じない"
         );
+        // 転送の待ち受けは、接続を捨てた後に、サーバーのランタイムの上で閉じる
+        let end = Instant::now() + Duration::from_secs(5);
+        while !lock(&self.shared.knobs).remote_forwards.is_empty() {
+            assert!(Instant::now() < end, "転送の待ち受けが閉じない");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// 接続中の各クライアントに、転送のチャネルを開こうとする (転送を頼んでいない接続にも)。
+    /// 接続ごとに、受け入れられたかを返す。受け入れられたチャネルは、すぐ閉じる。
+    /// クライアントが同じスレッドで動いていると、返事が来ない (別のスレッドから呼ぶ)。
+    pub fn open_forwarded_channels(&self) -> Vec<bool> {
+        let handles: Vec<_> = lock(&self.shared.sessions).values().cloned().collect();
+        let runtime = self.shared.runtime.get().expect("runtime");
+        handles
+            .into_iter()
+            .map(|h| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                runtime.spawn(async move {
+                    let r = h
+                        .channel_open_forwarded_tcpip("127.0.0.1", 1, "127.0.0.1", 1)
+                        .await;
+                    let _ = tx.send(r.is_ok());
+                });
+                rx.recv_timeout(Duration::from_secs(5)).expect("返事が無い")
+            })
+            .collect()
     }
 }
 
@@ -251,7 +292,9 @@ async fn serve(
         .await
         .expect("bind");
     let port = listener.local_addr().expect("addr").port();
+    let _ = shared.runtime.set(tokio::runtime::Handle::current());
     let _ = port_tx.send(port);
+    let mut next_id = 0u64;
     loop {
         tokio::select! {
             _ = &mut stop => break,
@@ -264,7 +307,14 @@ async fn serve(
                     k.open_connections += 1;
                 }
                 let guard = OpenGuard(shared.clone());
-                let handler = Ssh { shared: shared.clone(), chans: HashMap::new() };
+                next_id += 1;
+                let handler = Ssh {
+                    shared: shared.clone(),
+                    id: next_id,
+                    chans: HashMap::new(),
+                    opened: HashSet::new(),
+                    listeners: HashMap::new(),
+                };
                 let mut kill = shared.kill.subscribe();
                 let config = config.clone();
                 tokio::spawn(async move {
@@ -301,7 +351,67 @@ impl Drop for OpenGuard {
 
 struct Ssh {
     shared: Arc<Shared>,
+    id: u64,
     chans: HashMap<ChannelId, Channel<Msg>>,
+    /// クライアントが開いたチャネル (EOF でこちらから閉じるのは、これだけ)。
+    opened: HashSet<ChannelId>,
+    /// 転送の待ち受け (キーはポート)。
+    listeners: HashMap<u32, JoinHandle<()>>,
+}
+
+impl Drop for Ssh {
+    fn drop(&mut self) {
+        // 接続が切れたら待ち受けを止める (止めないと、ポートが空かない)
+        for task in self.listeners.values() {
+            task.abort();
+        }
+        lock(&self.shared.sessions).remove(&self.id);
+    }
+}
+
+/// 転送の待ち受け。フィールドは宣言の順に捨てられるので、ソケットを閉じてから記録を消す。
+struct Forwarding {
+    listener: TcpListener,
+    _record: ForwardRecord,
+}
+
+struct ForwardRecord {
+    shared: Arc<Shared>,
+    port: u16,
+}
+
+impl Drop for ForwardRecord {
+    fn drop(&mut self) {
+        let mut k = lock(&self.shared.knobs);
+        k.remote_forwards.retain(|p| *p != self.port);
+    }
+}
+
+/// 受けた TCP の接続ごとに、クライアントへチャネルを開いて中継する。止めると、中継中の接続も閉じる。
+async fn forward_loop(forwarding: Forwarding, handle: russh::server::Handle, port: u32) {
+    let mut relays = JoinSet::new();
+    loop {
+        let Ok((mut tcp, peer)) = forwarding.listener.accept().await else {
+            break;
+        };
+        let handle = handle.clone();
+        relays.spawn(async move {
+            // クライアントが拒否したら、TCP の接続を閉じる
+            let Ok(channel) = handle
+                .channel_open_forwarded_tcpip(
+                    "127.0.0.1",
+                    port,
+                    peer.ip().to_string(),
+                    peer.port().into(),
+                )
+                .await
+            else {
+                return;
+            };
+            let mut s = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut tcp, &mut s).await;
+        });
+    }
 }
 
 /// いまの設定で使える認証の方式 (パスワードが無ければ password を挙げない)。
@@ -355,6 +465,7 @@ impl russh::server::Handler for Ssh {
         reply: ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.opened.insert(channel.id());
         self.chans.insert(channel.id(), channel);
         reply.accept().await;
         Ok(())
@@ -378,6 +489,7 @@ impl russh::server::Handler for Ssh {
         };
         let _ = tcp.set_nodelay(true);
         lock(&self.shared.knobs).forwards += 1;
+        self.opened.insert(channel.id());
         reply.accept().await;
         tokio::spawn(async move {
             let mut s = channel.into_stream();
@@ -392,8 +504,61 @@ impl russh::server::Handler for Ssh {
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        session.close(channel)?;
+        // 転送のチャネル (こちらが開いた) の EOF は片側だけの終了なので、閉じない
+        if self.opened.contains(&channel) {
+            session.close(channel)?;
+        }
         Ok(())
+    }
+
+    async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
+        lock(&self.shared.sessions).insert(self.id, session.handle());
+        Ok(())
+    }
+
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        if !lock(&self.shared.knobs).allow_remote_forward || address != "127.0.0.1" {
+            return Ok(false);
+        }
+        let Ok(requested) = u16::try_from(*port) else {
+            return Ok(false);
+        };
+        // 使用中のポートは断る
+        let Ok(listener) = TcpListener::bind(("127.0.0.1", requested)).await else {
+            return Ok(false);
+        };
+        let actual = listener.local_addr()?.port();
+        *port = actual.into();
+        lock(&self.shared.knobs).remote_forwards.push(actual);
+        let forwarding = Forwarding {
+            listener,
+            _record: ForwardRecord {
+                shared: self.shared.clone(),
+                port: actual,
+            },
+        };
+        let task = tokio::spawn(forward_loop(forwarding, session.handle(), actual.into()));
+        self.listeners.insert(actual.into(), task);
+        Ok(true)
+    }
+
+    async fn cancel_tcpip_forward(
+        &mut self,
+        _address: &str,
+        port: u32,
+        _session: &mut Session,
+    ) -> Result<bool, Self::Error> {
+        let Some(task) = self.listeners.remove(&port) else {
+            return Ok(false);
+        };
+        task.abort();
+        let _ = task.await; // ポートが空いてから答える
+        Ok(true)
     }
 
     async fn subsystem_request(

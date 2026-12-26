@@ -92,48 +92,72 @@ fn stopped() -> BackendError {
 
 // ---------------------------------------------------------------- 尋ねる代わりの状態
 
+/// 利用者の答え。[`PromptState::fork`] で作ったものと共有する。
 #[derive(Default)]
-struct PromptInner {
+struct Answers {
     password: Option<Secret>,
+    /// `password` を渡されるたびに増える。
+    generation: u64,
     /// 渡したパスワードが通らなかった (新しく渡されるまで true)。
     rejected: bool,
     /// 承認された未知のホスト鍵の指紋。使ったら消える。
     accepted: HashSet<String>,
+}
+
+/// 接続の使い手ごとの状態。
+#[derive(Default)]
+struct Asked {
     /// 直前の操作で、答えられなかった問い合わせ。
     pending: Option<Interaction>,
+    /// 最後に接続に渡したパスワードの `generation`。
+    given: Option<u64>,
 }
 
 /// リソース 1 つ分の、利用者の答え。[`Prompter`] として接続に渡る。
 #[derive(Default)]
-pub struct PromptState(Mutex<PromptInner>);
+pub struct PromptState {
+    answers: Arc<Mutex<Answers>>,
+    asked: Mutex<Asked>,
+}
 
 impl PromptState {
     pub fn set_password(&self, password: impl Into<String>) {
-        let mut g = lock(&self.0);
-        g.password = Some(Zeroizing::new(password.into()));
-        g.rejected = false;
-        g.pending = None;
+        {
+            let mut g = lock(&self.answers);
+            g.password = Some(Zeroizing::new(password.into()));
+            g.generation += 1;
+            g.rejected = false;
+        }
+        lock(&self.asked).pending = None;
     }
 
     pub fn accept_host_key(&self, fingerprint: &str) {
-        let mut g = lock(&self.0);
-        g.accepted.insert(fingerprint.to_owned());
-        g.pending = None;
+        lock(&self.answers).accepted.insert(fingerprint.to_owned());
+        lock(&self.asked).pending = None;
     }
 
     /// パスワードを持っているか (テスト用)。
     pub fn has_password(&self) -> bool {
-        lock(&self.0).password.is_some()
+        lock(&self.answers).password.is_some()
+    }
+
+    /// 答え (パスワードと承認) は共有し、答えられなかった問い合わせは別に覚えるもの。
+    /// `op` を握らずに、閲覧と同時に接続する処理 ([`super::forward`]) が使う。
+    pub(super) fn fork(&self) -> PromptState {
+        PromptState {
+            answers: self.answers.clone(),
+            asked: Mutex::default(),
+        }
     }
 
     /// 操作の前に、前回の問い合わせを忘れる。
     fn begin(&self) {
-        lock(&self.0).pending = None;
+        lock(&self.asked).pending = None;
     }
 
     /// 失敗 `e` を、利用者の操作が要るものか、そうでないものに分ける。
-    fn failure(&self, e: RemoteError) -> Failure {
-        match lock(&self.0).pending.take() {
+    pub(super) fn failure(&self, e: RemoteError) -> Failure {
+        match lock(&self.asked).pending.take() {
             Some(i) => Failure::Interaction(i),
             None => Failure::Backend(BackendError(e.to_string())),
         }
@@ -147,17 +171,25 @@ impl Prompter for PromptState {
         _prompt: &'a str,
         attempt: usize,
     ) -> BoxFuture<'a, Option<Secret>> {
-        let mut g = lock(&self.0);
+        let mut asked = lock(&self.asked);
+        let mut g = lock(&self.answers);
         let answer = match kind {
             // パスフレーズは尋ねない (その鍵を使わない)。
             SecretKind::Passphrase => None,
-            SecretKind::Password if attempt == 0 && g.password.is_some() => g.password.clone(),
+            // 1 回目か、通らなかった後で新しいパスワードが渡されていれば、それを試す
+            // (同時に接続している使い手の失敗で、新しいパスワードを捨てないため)。
+            SecretKind::Password
+                if g.password.is_some() && (attempt == 0 || asked.given != Some(g.generation)) =>
+            {
+                asked.given = Some(g.generation);
+                g.password.clone()
+            }
             SecretKind::Password => {
                 // 1 回目で持っていない、または、渡したものが通らなかった。
                 if g.password.take().is_some() {
                     g.rejected = true;
                 }
-                g.pending = Some(Interaction::NeedPassword { retry: g.rejected });
+                asked.pending = Some(Interaction::NeedPassword { retry: g.rejected });
                 None
             }
         };
@@ -170,10 +202,9 @@ impl Prompter for PromptState {
         key_type: &'a str,
         fingerprint: &'a str,
     ) -> BoxFuture<'a, bool> {
-        let mut g = lock(&self.0);
-        let ok = g.accepted.remove(fingerprint);
+        let ok = lock(&self.answers).accepted.remove(fingerprint);
         if !ok {
-            g.pending = Some(Interaction::UnknownHostKey {
+            lock(&self.asked).pending = Some(Interaction::UnknownHostKey {
                 host: name.to_owned(),
                 key_type: key_type.to_owned(),
                 fingerprint: fingerprint.to_owned(),
@@ -194,7 +225,8 @@ pub struct Entry {
     /// サーバーのホーム (`~` の解決用)。接続ごとの値だが、接続先が同じなら変わらないので覚える。
     home: Mutex<Option<String>>,
     /// `exec` の「問い合わせを消す → 実行 → 問い合わせを読む」を 1 つずつにする鎖。
-    /// `PromptState::pending` は入れ物で共有なので、重なると別の操作の問い合わせを消したり取ったりする。
+    /// 答えられなかった問い合わせは入れ物で 1 つなので、重なると別の操作の問い合わせを消したり取ったりする。
+    /// ([`super::forward`] は、[`PromptState::fork`] を使うので、この鎖を握らない。)
     /// 同じ接続の操作は `RemoteManager::call` が元々順番にするので、待ちは増えない。
     op: Mutex<()>,
 }
