@@ -132,6 +132,7 @@ fn icon_kind(i: Icon) -> i32 {
         Icon::Repo => 5,
         Icon::Remote => 6,
         Icon::Special => 7,
+        Icon::Mcp => 8,
     }
 }
 
@@ -592,6 +593,7 @@ impl Shell {
                     match check_form(
                         &dialogs::read_form(&ui),
                         orig.as_ref().map(|r| r.id.as_str()),
+                        &self.app.config().resources,
                         self.deps.os,
                         &self.deps.env,
                     ) {

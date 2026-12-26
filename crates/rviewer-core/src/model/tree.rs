@@ -21,6 +21,8 @@ pub enum Icon {
     Repo,
     Remote,
     Special,
+    /// MCP のリソース。
+    Mcp,
 }
 
 /// ツリーの 1 ノード。

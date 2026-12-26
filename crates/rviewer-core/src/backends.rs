@@ -714,6 +714,9 @@ pub fn make_view(
             os,
             osdep::cache_dir(os, env),
         ))),
+        ResourceType::Mcp => Err(BackendError(
+            "MCP のリソースには、ファイルの一覧がありません。".to_owned(),
+        )),
     }
 }
 
@@ -1181,6 +1184,17 @@ mod tests {
         assert_eq!(d.file_name().unwrap().to_str().unwrap(), &h[..16]);
         assert_eq!(shell_quote("it's"), "'it'\"'\"'s'");
         assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn make_view_rejects_mcp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = res(ResourceType::Mcp);
+        let got = make_view(&r, "", Os::Linux, &Env::new(tmp.path()));
+        assert_eq!(
+            got.err().map(|e| e.0).as_deref(),
+            Some("MCP のリソースには、ファイルの一覧がありません。")
+        );
     }
 
     #[test]

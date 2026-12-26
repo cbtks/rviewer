@@ -78,6 +78,7 @@ fn kind_index(k: ResourceType) -> i32 {
         ResourceType::Local => 0,
         ResourceType::Ssh => 1,
         ResourceType::Git => 2,
+        ResourceType::Mcp => 3,
     }
 }
 
@@ -85,6 +86,7 @@ pub fn index_kind(i: i32) -> ResourceType {
     match i {
         1 => ResourceType::Ssh,
         2 => ResourceType::Git,
+        3 => ResourceType::Mcp,
         _ => ResourceType::Local,
     }
 }
@@ -100,6 +102,7 @@ pub fn read_form(ui: &MainWindow) -> ResourceForm {
         port: d.get_f_port().into(),
         rpath: d.get_f_rpath().into(),
         url: d.get_f_url().into(),
+        ..ResourceForm::default()
     }
 }
 
