@@ -231,7 +231,7 @@ Markdown とテキストは、今の取り寄せのまま。
 
 ## ステップ
 
-### S1. 準備  [~] 実行中
+### S1. 準備  [x] 完了
 - 担当: メイン
 - 依存: なし
 - 作業: `git pull --ff-only` で `main` を最新にして `feature/issue41-mcp` を作り、この計画をコミットする (`issue #41 の計画を追加 (#41)`)。issue #41 の本文を、`rv` と SKILL を使う内容に直す
@@ -276,7 +276,7 @@ Markdown とテキストは、今の取り寄せのまま。
   - テスト: 読み書きの往復、MCP 以外の JSON が変わらないこと、壊れた値、検証の各規則
 - 完了条件: `cargo test -p rviewer-core` が PASS、`make lint` が通る。GUI のほうは、`match` が足りずに止まる箇所だけ仮に埋める。コミット (`リソースの種類に MCP を追加 (#41)`)
 
-### S5. 開いてよいかの判定と、開く処理  [~] 実行中
+### S5. 開いてよいかの判定と、開く処理  [x] 完了
 - 担当: general-purpose
 - 依存: S3、S4
 - 対象: 新しい `core/mcp/mod.rs`、`policy.rs`、`open.rs`、`core/remote/fs.rs`、`core/backends.rs`、`core/model/job.rs`
@@ -294,7 +294,7 @@ Markdown とテキストは、今の取り寄せのまま。
     - `raw` の設定でも、HTML は `safe` で作られる
 - 完了条件: `cargo test -p rviewer-core` が PASS、`make lint` と `make check-windows` が通る。コミット (`MCP から頼まれたファイルを開く処理を追加 (#41)`)
 
-### S6. MCP のサーバーと待ち受け  [ ] 未着手
+### S6. MCP のサーバーと待ち受け  [~] 実行中
 - 担当: general-purpose
 - 依存: S5
 - 対象: `core/mcp/server.rs`、`core/mcp/service.rs`、`core/mcp/rv_config.rs`、`core/Cargo.toml`、`core/model/job.rs`
@@ -445,7 +445,7 @@ Markdown とテキストは、今の取り寄せのまま。
 
 ## 進捗ログ
 
-- 2026-12-27 S1: 最新の `main` (`c457c78`) から `feature/issue41-mcp` を作った。計画の行番号 (`1e39eb8`) の後に、PR #40 (testkit の `drop_connections` が、接続が閉じるまで待つ修正。#21) が入っている。issue の本文の案を利用者に確認中。
+- 2026-12-27 S1: 最新の `main` (`c457c78`) から `feature/issue41-mcp` を作った。計画の行番号 (`1e39eb8`) の後に、PR #40 (testkit の `drop_connections` が、接続が閉じるまで待つ修正。#21) が入っている。issue の本文は、利用者の承認を得て `rv` と SKILL を使う内容に直した。
 - 2026-12-27 S2: 完了。試作で、依頼文から SKILL、`rv`、SSH の転送を通って、rmcp のサーバーに絶対パスが届いた。
   - 要求は 1 回の POST で済む。要るもの: `Content-Type: application/json`、`Accept: application/json, text/event-stream`、`Authorization`、`MCP-Protocol-Version: 2026-07-28`、`Mcp-Method: tools/call`、`Mcp-Name: open_file`、本文の `params._meta` の `io.modelcontextprotocol/protocolVersion` と `io.modelcontextprotocol/clientCapabilities`。
   - `tcpip_forward` は、ポートを指定すると 0 を返す。使用中のポートと拒否は、どちらも `RequestDenied`。
@@ -456,6 +456,11 @@ Markdown とテキストは、今の取り寄せのまま。
   - `PromptState` は、答えを共有し、問い合わせは使い手ごとに覚える (`fork`)。このため閲覧でも、古いパスワードの失敗の途中で入力した新しいパスワードは、捨てずに試すようになった。
   - パスワード認証の途中で通信が切れると、russh の都合で「認証の失敗」に見えることがある (前からの動き。直さない)。
 - 2026-12-27 S4: 完了。テスト全件 (73 + 437 件) と `make lint` が通った。`Resource` にトークンを持たせないので、`Debug` は derive のまま。同じ場所かは、接続先の字面で比べる (ホスト名は大文字と小文字を区別しない。`~/.ssh/config` の別名は見分けない)。
+- 2026-12-27 S5: 完了。`rviewer-core` のテスト 473 件、`make lint`、`make check-windows` が通った。窓と MCP は同じ `OpenContext` を使う。計画より厳しくした点:
+  - 関連付けられたアプリに渡す前に中身の先頭を見て、プログラム (MZ、ELF、Mach-O) なら断る。
+  - 名前でテキストかどうか決まらない種類は、`extensions` にあっても中身を見て、テキストなら「テキストを開くコマンド」で開く。
+  - 手元の Windows では、フォルダの外の UNC パスに触れない (接続するだけで認証の情報が送られるため)。
+  - 残る点 (S11 で見直す): `.xls`、`.doc`、`.ppt`、ODF はマクロを含みうる。写しには「インターネットから」の印 (Mark of the Web) が付かないので、守りは Office の側のマクロの設定だけになる。断る種類は表なので、抜けがありうる。取り寄せる大きさに上限は無い。
 
 ## 改訂履歴
 

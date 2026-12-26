@@ -21,7 +21,7 @@ pub use app::{
     Update,
 };
 pub use form::{Check, ResourceForm, check as check_form, url_judgement};
-pub use job::{Backend, Job, JobId, JobOutput, JobResult, SystemBackend};
+pub use job::{Backend, Job, JobId, JobOutput, JobResult, OpenContext, SystemBackend};
 pub use keys::{Key, KeyCode};
 pub use resources::default_name;
 pub use tree::{Icon, Row, RowsChange};

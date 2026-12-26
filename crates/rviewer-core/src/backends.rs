@@ -11,7 +11,8 @@ use std::fs;
 use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use sha1::{Digest, Sha1};
 
@@ -155,7 +156,7 @@ fn rel_parts(rel: &str) -> impl Iterator<Item = &str> {
 /// Windows のファイル名として使えない、または別の意味を持つ要素か。
 /// `\` と `:` は区切りやドライブ、`<>"|?*` と制御文字は使えない文字、末尾の `.` と空白は Windows が
 /// 黙って削る (別の名前と同じになる)、`CON` `NUL` などは予約名 (拡張子が付いても同じ)。
-fn windows_unsafe_part(p: &str) -> bool {
+pub(crate) fn windows_unsafe_part(p: &str) -> bool {
     if p.chars()
         .any(|c| c.is_control() || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
     {
@@ -209,6 +210,125 @@ pub fn cache_path(base: &Path, os: Os, rel: &str) -> Result<PathBuf, BackendErro
     }
     if os == Os::Windows {
         return Ok(shorten_for_windows(base, &rel, dest));
+    }
+    Ok(dest)
+}
+
+// ---------------------------------------------------------------- 版ごとの写し
+
+/// 版ごとの写しを残しておく期間。
+const VERSION_KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// ファイル名の長さの上限 (Linux はバイト、Windows は UTF-16)。
+const MAX_NAME_LEN: usize = 255;
+
+/// `name` の `n` 番目の写しの名前 (`name.ext`、`name (2).ext`、...)。`dir` に置いて長すぎるときは、
+/// 拡張子を残して前の部分を削る。
+fn version_name(os: Os, dir: &Path, name: &str, n: u32) -> Result<String, BackendError> {
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 => name.split_at(i),
+        _ => (name, ""),
+    };
+    let number = if n == 1 {
+        String::new()
+    } else {
+        format!(" ({n})")
+    };
+    let mut stem = stem.to_owned();
+    loop {
+        let out = format!("{stem}{number}{ext}");
+        let fits = match os {
+            Os::Linux => out.len() <= MAX_NAME_LEN,
+            Os::Windows => {
+                out.encode_utf16().count() <= MAX_NAME_LEN
+                    && dir.join(&out).to_string_lossy().encode_utf16().count()
+                        <= WINDOWS_MAX_CACHE_PATH
+            }
+        };
+        if fits && !(os == Os::Windows && windows_unsafe_part(&out)) {
+            return Ok(out);
+        }
+        if stem.pop().is_none() || stem.is_empty() {
+            return Err(BackendError(format!(
+                "取り寄せ先のパスが長すぎます: {name}"
+            )));
+        }
+    }
+}
+
+/// 2 つのファイルの中身が同じか (全部をメモリに読まない)。
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let n = a.read(&mut x)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+/// 写し 1 つ分のフォルダ `dir` に、取り寄せた `tmp` を置き、開くパスを返す。
+/// 中身が同じ写しがあればそれを使い、無ければ使っていない名前で置く (前の写しは置き換えない)。
+/// `now` から見て古い写しは消す (消せなければ残す)。
+fn place_version(
+    mut tmp: tempfile::NamedTempFile,
+    os: Os,
+    dir: &Path,
+    name: &str,
+    now: SystemTime,
+) -> Result<PathBuf, BackendError> {
+    // 同じファイルを同時に取り寄せても、同じ中身の写しを 2 つ作らない。
+    static PLACING: Mutex<()> = Mutex::new(());
+    let _placing = PLACING.lock().unwrap_or_else(|e| e.into_inner());
+
+    let err = |e: std::io::Error| BackendError(format!("{}: {e}", dir.display()));
+    let mut copies = Vec::new();
+    for de in fs::read_dir(dir).map_err(err)? {
+        let de = de.map_err(err)?;
+        let file_name = de.file_name().to_string_lossy().into_owned();
+        let part = file_name.starts_with(".rviewer-") && file_name.ends_with(".part");
+        if !part && de.file_type().is_ok_and(|t| t.is_file()) {
+            copies.push(de.path());
+        }
+    }
+    copies.sort();
+    let same = copies
+        .iter()
+        .find(|p| same_content(p, tmp.path()).unwrap_or(false))
+        .cloned();
+    let dest = match same {
+        Some(p) => p,
+        None => {
+            let mut n = 1;
+            loop {
+                let dest = dir.join(version_name(os, dir, name, n)?);
+                n += 1;
+                if fs::symlink_metadata(&dest).is_ok() {
+                    continue;
+                }
+                match tmp.persist_noclobber(&dest) {
+                    Ok(_) => break dest,
+                    Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => tmp = e.file,
+                    Err(e) => return Err(err(e.error)),
+                }
+            }
+        }
+    };
+    for p in copies.iter().filter(|p| **p != dest) {
+        let old = fs::metadata(p)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| now.duration_since(t).is_ok_and(|d| d > VERSION_KEEP));
+        if old {
+            let _ = fs::remove_file(p);
+        }
     }
     Ok(dest)
 }
@@ -508,8 +628,61 @@ impl SshLibView {
         })
     }
 
+    /// ルートを `root` (サーバー上のパス) にする。前後の空白も名前の一部として扱う。
+    pub fn rooted_at(mut self, root: impl Into<String>) -> Self {
+        self.root = root.into();
+        self
+    }
+
+    /// サーバー上のパス `path` (`~` と相対パスはホームから) を、リンクを解決した絶対パスにする。
+    pub fn realpath(&self, path: &str) -> Result<String, Failure> {
+        self.with_server_path(path, |e, loc| async move {
+            remote::fs::realpath(e.manager(), &loc).await
+        })
+    }
+
+    /// サーバー上のパス `path` の情報 (リンクは先をたどる)。
+    pub fn stat(&self, path: &str) -> Result<remote::fs::RemoteStat, Failure> {
+        self.with_server_path(path, |e, loc| async move {
+            remote::fs::stat(e.manager(), &loc).await
+        })
+    }
+
+    /// ファイルを、中身の版ごとの写しとして取り寄せる (`売上.xlsx`、`売上 (2).xlsx`、...)。
+    /// 中身が同じなら同じパスを返す。前の写しは置き換えないので、アプリが開いていても失敗しない。
+    pub fn fetch_versioned(&self, rel: &str) -> Result<PathBuf, Failure> {
+        let rel = check_rel(rel)?;
+        let name = rel.rsplit('/').next().unwrap_or_default().to_owned();
+        let os = self.opts.os;
+        // 手元で使えない名前を断る。
+        cache_path(Path::new("files"), os, &name)?;
+        let dir = files_dir(&self.cache, &["versioned", &self.id, &self.root, &rel]);
+        let tmp = temp_for(&dir.join(&name))?;
+        let tmp_path = tmp.path().to_path_buf();
+        self.with_path(&rel, move |e, loc| async move {
+            remote::fs::download(e.manager(), &loc, &tmp_path).await
+        })?;
+        Ok(place_version(tmp, os, &dir, &name, SystemTime::now())?)
+    }
+
     fn location(&self) -> Result<RemoteLocation, BackendError> {
         RemoteLocation::new(self.user.clone(), self.host.clone(), self.port, "")
+    }
+
+    /// サーバー上のパス `path` の場所について `f(entry, 場所)` を実行する。`..` はサーバーが解く。
+    fn with_server_path<T, F, Fut>(&self, path: &str, f: F) -> Result<T, Failure>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<hub::Entry>, RemoteLocation) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, RemoteError>> + Send + 'static,
+    {
+        let loc = self.location()?;
+        let path = path.to_owned();
+        let entry = self.entry();
+        self.hub.exec(&entry, move |e| async move {
+            let path = Self::remote_path(&e, &loc, &path, "").await?;
+            f(e, RemoteLocation { path, ..loc }).await
+        })
     }
 
     /// 相対パス `rel` の場所について `f(entry, 場所)` を実行する。
@@ -1227,5 +1400,61 @@ mod tests {
             panic!("開けてはいけない");
         };
         assert!(e.0.contains("UTF-8"));
+    }
+
+    #[test]
+    fn versioned_copies_are_reused_numbered_and_pruned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let put = |data: &str, now: SystemTime| {
+            let mut t = temp_for(&dir.join("a.xlsx")).unwrap();
+            t.write_all(data.as_bytes()).unwrap();
+            place_version(t, Os::Linux, dir, "a.xlsx", now).unwrap()
+        };
+        let now = SystemTime::now();
+        let first = put("one", now);
+        assert_eq!(first, dir.join("a.xlsx"));
+        assert_eq!(put("one", now), first);
+        let second = put("two", now);
+        assert_eq!(second, dir.join("a (2).xlsx"));
+        assert_eq!(put("one", now), first);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one");
+        // 8 日後: 開くもの以外の古い写しは消える
+        let later = now + Duration::from_secs(8 * 24 * 60 * 60);
+        assert_eq!(put("two", later), second);
+        assert!(!first.exists() && second.exists());
+        assert_eq!(put("three", later), first);
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn versioned_copies_made_concurrently_share_one_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                s.spawn(move || {
+                    let mut t = temp_for(&dir.join("a.pdf")).unwrap();
+                    t.write_all(format!("{}", i % 2).as_bytes()).unwrap();
+                    place_version(t, Os::Linux, dir, "a.pdf", SystemTime::now()).unwrap();
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn version_names_fit_the_length_limits() {
+        let dir = Path::new("c");
+        let name = |os, n: &str, i| version_name(os, dir, n, i).unwrap();
+        assert_eq!(name(Os::Linux, "a.tar.pdf", 3), "a.tar (3).pdf");
+        assert_eq!(name(Os::Linux, ".pdf", 2), ".pdf (2)");
+        let long = format!("{}.xlsx", "x".repeat(250));
+        let v = name(Os::Linux, &long, 2);
+        assert!(v.len() == 255 && v.ends_with(" (2).xlsx"));
+        let v = name(Os::Windows, &long, 2);
+        assert!(dir.join(&v).to_string_lossy().len() <= WINDOWS_MAX_CACHE_PATH);
+        assert!(v.ends_with(" (2).xlsx"));
+        assert!(version_name(Os::Windows, Path::new(&"d".repeat(240)), "a.pdf", 1).is_err());
     }
 }
