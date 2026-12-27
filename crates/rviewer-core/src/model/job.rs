@@ -9,13 +9,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use crate::backends::{self, Entry, View};
+use crate::backends::{self, Entry, SshLibView, View};
 use crate::config::Resource;
 use crate::gitrepo::Repo;
+use crate::mcp::{McpService, McpSink};
 use crate::opener::{self, Launcher, OpenOptions, OpenedWith, SystemLauncher};
 use crate::osdep::{self, Env, Os};
 use crate::proc::{BackendError, Failure};
-use crate::remote::hub;
+use crate::remote::RemoteOptions;
+use crate::remote::hub::{self, Hub};
 
 /// 仕事の番号。結果を仕事に結び付ける。
 pub type JobId = u64;
@@ -108,7 +110,14 @@ pub trait Backend: Send + Sync {
     fn accept_host_key(&self, res_id: &str, fingerprint: &str);
     /// リソースの SSH の接続とパスワードを捨てる (編集・削除のとき)。
     fn drop_resource(&self, res_id: &str);
-    /// すべての接続を閉じる (終了のとき)。
+    /// MCP のリソースの待ち受けを始める (動いていれば始め直す)。待たない。状態と結果は `sink` に
+    /// `seq` を付けて知らせる ([`McpSink`] は別のスレッドから呼ばれる)。
+    fn start_mcp(&self, res: &Resource, seq: u64, options: &OpenOptions, sink: McpSink);
+    /// 待ち受けを止め、ポートが空くまで待つ (最大 3 秒)。戻った後は、そのリソースの知らせは来ない。
+    fn stop_mcp(&self, res_id: &str);
+    /// MCP から開くときの設定 (`memo_command` と Markdown)。全部のリソースで共通。
+    fn set_mcp_options(&self, options: &OpenOptions);
+    /// MCP の待ち受けを止め、すべての接続を閉じる (終了のとき)。
     fn close_all(&self);
 }
 
@@ -127,64 +136,42 @@ impl SshProbe {
     }
 }
 
-/// 実際の `Backend`。
-pub struct SystemBackend {
-    os: Os,
-    env: Env,
-    launcher: Arc<dyn Launcher + Send + Sync>,
+/// ファイルを開くのに使う、外の世界。窓 (`SystemBackend`) と MCP (`mcp::open`) が同じものを使う。
+/// 別スレッドに渡せるように、複製できる。
+#[derive(Clone)]
+pub struct OpenContext {
+    pub(crate) os: Os,
+    pub(crate) env: Env,
+    pub(crate) launcher: Arc<dyn Launcher + Send + Sync>,
     /// 無ければ、SSH の場所は渡さない。
     ssh_probe: Option<Arc<SshProbe>>,
+    /// MCP の SSH の接続に使うオプションと `Hub` (テストで差し替える)。
+    remote: Option<(RemoteOptions, Arc<Hub>)>,
 }
 
-impl SystemBackend {
-    /// 実行中のプロセスの OS と環境で、実際に起動する。
-    pub fn new() -> Self {
-        SystemBackend {
-            os: Os::current(),
-            env: Env::from_process(),
-            launcher: Arc::new(SystemLauncher::new()),
-            ssh_probe: None,
-        }
-    }
-
-    /// OS、環境、起動の部分を指定する (テスト用)。
-    pub fn with(os: Os, env: Env, launcher: Arc<dyn Launcher + Send + Sync>) -> Self {
-        SystemBackend {
-            os,
-            env,
-            launcher,
-            ssh_probe: None,
-        }
-    }
-
-    /// `memo_command` が `/ssh:` に対応しているかを調べる関数を設定する (`xmemo::supports_ssh`)。
-    pub fn with_ssh_probe(
-        mut self,
-        memo_command: impl Into<String>,
-        probe: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Self {
-        self.ssh_probe = Some(Arc::new(SshProbe {
-            memo_command: memo_command.into(),
-            probe: Box::new(probe),
-            result: OnceLock::new(),
-        }));
+impl OpenContext {
+    /// MCP の SSH の接続に使うオプションと `Hub` を指定する (テスト用)。
+    pub fn with_remote(mut self, options: RemoteOptions, hub: Arc<Hub>) -> Self {
+        self.remote = Some((options, hub));
         self
     }
 
-    /// 判定を別スレッドで始める (起動を待たせない)。
-    pub fn start_ssh_probe(&self) {
-        let Some(probe) = self.ssh_probe.clone() else {
-            return;
-        };
-        // スレッドを作れなければ、最初に開くときに調べる。
-        let _ = std::thread::Builder::new().spawn(move || {
-            probe.supported();
-        });
+    /// MCP のリソースの接続先を読む View。`RVIEWER_SSH` に関係なく、ライブラリ版を使う。
+    pub(crate) fn mcp_view(&self, res: &Resource) -> SshLibView {
+        match &self.remote {
+            Some((opts, hub)) => SshLibView::with_hub(
+                res,
+                osdep::cache_dir(self.os, &self.env),
+                opts.clone(),
+                hub.clone(),
+            ),
+            None => SshLibView::new(res, self.os, &self.env),
+        }
     }
 
     /// SSH のテキストを、取り寄せずに場所 (`/ssh:...`) で xmemo に渡す。
     /// 渡さないもの (写しを開くもの) は None。通信の要らない条件から先に確かめる。
-    fn open_location(
+    pub(crate) fn open_location(
         &self,
         view: &dyn View,
         rel: &str,
@@ -220,9 +207,75 @@ impl SystemBackend {
             &options.memo_command,
         )?)
     }
+}
+
+/// 実際の `Backend`。
+pub struct SystemBackend {
+    ctx: OpenContext,
+    /// 最初に使うときに作る (`with_ssh_probe` の後の `ctx` を渡すため)。
+    mcp: OnceLock<McpService>,
+}
+
+impl SystemBackend {
+    /// 実行中のプロセスの OS と環境で、実際に起動する。
+    pub fn new() -> Self {
+        Self::with(
+            Os::current(),
+            Env::from_process(),
+            Arc::new(SystemLauncher::new()),
+        )
+    }
+
+    /// OS、環境、起動の部分を指定する (テスト用)。
+    pub fn with(os: Os, env: Env, launcher: Arc<dyn Launcher + Send + Sync>) -> Self {
+        SystemBackend {
+            ctx: OpenContext {
+                os,
+                env,
+                launcher,
+                ssh_probe: None,
+                remote: None,
+            },
+            mcp: OnceLock::new(),
+        }
+    }
+
+    /// `memo_command` が `/ssh:` に対応しているかを調べる関数を設定する (`xmemo::supports_ssh`)。
+    pub fn with_ssh_probe(
+        mut self,
+        memo_command: impl Into<String>,
+        probe: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.ctx.ssh_probe = Some(Arc::new(SshProbe {
+            memo_command: memo_command.into(),
+            probe: Box::new(probe),
+            result: OnceLock::new(),
+        }));
+        self
+    }
+
+    /// MCP の開く処理に渡すもの。xmemo の判定の結果は共有する。
+    pub fn open_context(&self) -> OpenContext {
+        self.ctx.clone()
+    }
+
+    /// 判定を別スレッドで始める (起動を待たせない)。
+    pub fn start_ssh_probe(&self) {
+        let Some(probe) = self.ctx.ssh_probe.clone() else {
+            return;
+        };
+        // スレッドを作れなければ、最初に開くときに調べる。
+        let _ = std::thread::Builder::new().spawn(move || {
+            probe.supported();
+        });
+    }
+
+    fn mcp(&self) -> &McpService {
+        self.mcp.get_or_init(|| McpService::new(self.ctx.clone()))
+    }
 
     fn repo(&self, url: &str) -> Repo {
-        Repo::new(url, &osdep::cache_dir(self.os, &self.env))
+        Repo::new(url, &osdep::cache_dir(self.ctx.os, &self.ctx.env))
     }
 }
 
@@ -235,7 +288,10 @@ impl Default for SystemBackend {
 impl Backend for SystemBackend {
     fn make_view(&self, res: &Resource, branch: &str) -> Result<Arc<dyn View>, BackendError> {
         Ok(Arc::from(backends::make_view(
-            res, branch, self.os, &self.env,
+            res,
+            branch,
+            self.ctx.os,
+            &self.ctx.env,
         )?))
     }
 
@@ -255,16 +311,16 @@ impl Backend for SystemBackend {
         rel: &str,
         options: &OpenOptions,
     ) -> Result<OpenedWith, Failure> {
-        if let Some(how) = self.open_location(view, rel, options)? {
+        if let Some(how) = self.ctx.open_location(view, rel, options)? {
             return Ok(how);
         }
         let path: PathBuf = view.fetch(rel)?;
         let mut options = options.clone();
         options.base_dir = view.local_dir(crate::model::files::parent_dir(rel));
         Ok(opener::open_file_in(
-            self.os,
-            &self.env,
-            self.launcher.as_ref(),
+            self.ctx.os,
+            &self.ctx.env,
+            self.ctx.launcher.as_ref(),
             &path,
             &options,
         )?)
@@ -282,7 +338,27 @@ impl Backend for SystemBackend {
         hub::drop_resource(res_id);
     }
 
+    fn start_mcp(&self, res: &Resource, seq: u64, options: &OpenOptions, sink: McpSink) {
+        let mcp = self.mcp();
+        mcp.set_options(options.clone());
+        mcp.start(res.clone(), seq, sink);
+    }
+
+    fn stop_mcp(&self, res_id: &str) {
+        if let Some(mcp) = self.mcp.get() {
+            mcp.stop(res_id);
+        }
+    }
+
+    fn set_mcp_options(&self, options: &OpenOptions) {
+        self.mcp().set_options(options.clone());
+    }
+
     fn close_all(&self) {
+        // SSH を閉じる前に、転送を使う待ち受けを止める。
+        if let Some(mcp) = self.mcp.get() {
+            mcp.stop_all();
+        }
         hub::close_all();
     }
 }

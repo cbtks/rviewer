@@ -2,14 +2,14 @@
 
 [English](#privacy-policy-of-rviewer)
 
-最終更新: 2026-12-25
+最終更新: 2026-12-27
 
 rviewer は、ローカルのフォルダ、SSH の接続先、git リポジトリのファイルを見るためのアプリです。このポリシーは、Windows 版 (Microsoft Store 版を含む) と Ubuntu 版に当てはまります。
 
 ## 要約
 
 - 作者は、rviewer を通じて利用者の情報を集めません。利用状況の送信、広告、アカウントの登録はありません。作者のサーバーもありません。
-- 通信は、利用者が登録した SSH の接続先と git のリモートを読むためのものです。このほか、Markdown をブラウザで開いたときに、ブラウザが外部と通信することがあります (下の「Markdown とブラウザ」)。
+- 通信は、利用者が登録した SSH の接続先と git のリモートを読むためのものです。このほか、Markdown をブラウザで開いたときに、ブラウザが外部と通信することがあります (下の「Markdown とブラウザ」)。「MCP」のリソースを登録したときは、ファイルを開く要求を受け付けます (下の「Claude Code などから開く (MCP)」)。
 - 入力された SSH のパスワードは、保存しません。
 
 ## 扱う情報と使い道
@@ -27,6 +27,16 @@ rviewer は、次の情報を、ファイルの一覧と中身を見せるため
 - git: `git` コマンドで、登録した URL のリポジトリからブランチの一覧とファイルを取得します。認証は git とその設定 (credential helper など) が行います。暗号化されるかは URL の種類によります (`http://` や `git://` は暗号化されません)。
 
 接続先のサーバーには、IP アドレス、ユーザー名、開いたファイルのパスなど、その接続に必要な情報が伝わります。接続先での扱いは、それぞれの運営者の方針によります。
+
+## Claude Code などから開く (MCP)
+
+利用者が「MCP」のリソースを登録したときだけ、rviewer はファイルを開く要求を待ち受けます ([README](README.md#claude-code-から頼んで開く-mcp-と-rv))。
+
+- 待ち受け: このコンピューターの 127.0.0.1 のポートか、SSH の接続先の 127.0.0.1 のポート (暗号化した SSH で手元に転送します) です。トークンが合わない要求は断ります。接続先のサーバーの設定 (`GatewayPorts yes`) によっては、サーバーの外からもポートに届き、その経路は暗号化されません。
+- 読むもの: ポートとトークンを得るために、`rv` の設定 `rv.json` を読みます。SSH では、接続先のファイルを読みます。
+- 受け取るもの: 開くファイルのパスと、関連付けられたアプリで開いてよい拡張子です。
+- 返すもの: ファイル名と開いたアプリ、または開けなかった理由です。理由の文には、頼まれたパス、開いてよいフォルダのパス、このコンピューターのパスが入ることがあります。ファイルの中身は返しません。
+- 頼んだプログラム (Claude Code など) が、この返事をどう扱うかは、そのプログラムによります。
 
 ## Markdown とブラウザ
 
@@ -55,7 +65,9 @@ SSH のテキストを、引数の `/ssh:` に対応した `xmemo` で開くと�
 |---|---|
 | `config.json` | 登録した内容、最後に見ていたフォルダとブランチ、表示の設定、ウィンドウの大きさと位置、ディスプレイの配置と解像度 (位置を戻してよいかを確かめるため) |
 | `known_hosts` | 利用者が確認して登録した SSH の接続先の、ホスト名とホスト鍵 |
-| キャッシュ | git リポジトリの clone (URL を含みます)、SSH と git から取り寄せたファイルの写し、Markdown から作った HTML (ローカルの文書の内容も含みます) |
+| キャッシュ | git リポジトリの clone (URL を含みます)、SSH と git から取り寄せたファイルの写し (MCP から開いた SSH 先のファイルを含みます)、Markdown から作った HTML (ローカルの文書の内容も含みます) |
+| `rv.json` | コマンド `rv` を実行したコンピューター (SSH の接続先を含みます) の、ポート、トークン、開いてよい拡張子。rviewer はトークンを保存しません |
+| `SKILL.md` | `rv --init` で置いたときだけの、Claude Code への使い方の説明 (`~/.claude/skills/rv/`) |
 | `error.log` | 起動の失敗、プログラムの異常 (パニック)、一部の表示のエラーの記録。ファイルのパス (Windows のユーザー名を含むことがあります) や接続先の名前が入ることがあります。環境変数 `RVIEWER_DEBUG=1` のときは、起動の段階、操作の種類、GPU の名前とドライバーの版なども書きます。入力した文字やパスワードを書く処理はありません。200 KB を超えると縮めます |
 
 git の URL にパスワードやトークンを書くと、`config.json` とキャッシュにそのまま残ります。URL には書かず、git の credential helper を使ってください。
@@ -67,6 +79,7 @@ git の URL にパスワードやトークンを書くと、`config.json` とキ
 - 場所は [README の「設定とキャッシュの場所」](README.md#設定とキャッシュの場所)にあります。どれも、rviewer を終了してから、利用者が見たり消したりできます。
 - rviewer でリソースを削除すると、登録した内容とパスワードは消えますが、キャッシュと `known_hosts` の行は残ります。消したいときは、フォルダやファイルを削除してください。
 - Microsoft Store 版は、アンインストールすると、上のものがすべて消えます (環境変数 `RVIEWER_DIR` で場所を変えたものは残ります)。自分でビルドした版では残るので、フォルダを削除してください。
+- `rv.json` と `SKILL.md` は、rviewer をアンインストールしても残ります。要らなければ削除してください (`rv.json` の場所は [README](README.md#claude-code-から頼んで開く-mcp-と-rv))。
 
 ## Microsoft Store
 
@@ -84,14 +97,14 @@ Microsoft Store からの入手と更新、Windows の診断データは、[Micr
 
 [日本語](#rviewer-のプライバシー-ポリシー)
 
-Last updated: 2026-12-25
+Last updated: 2026-12-27
 
 rviewer is an app for viewing files in local folders, on SSH hosts, and in git repositories. This policy applies to the Windows version (including the Microsoft Store version) and the Ubuntu version.
 
 ## Summary
 
 - The author does not collect any information about you through rviewer. There is no usage reporting, no advertising, and no account. The author does not run any server for rviewer.
-- rviewer uses the network to read the SSH hosts and git remotes that you register. In addition, when you open a Markdown file in your browser, the browser may contact external servers (see "Markdown and the browser").
+- rviewer uses the network to read the SSH hosts and git remotes that you register. In addition, when you open a Markdown file in your browser, the browser may contact external servers (see "Markdown and the browser"). If you register an "MCP" resource, rviewer accepts requests to open files (see "Opening files from Claude Code and other programs (MCP)").
 - SSH passwords that you enter are not saved.
 
 ## Information rviewer uses, and why
@@ -109,6 +122,16 @@ rviewer uses the following only to show you lists of files and their contents.
 - git: rviewer runs the `git` command to get branches and files from the URLs you register. Authentication is handled by git and its settings (such as a credential helper). Whether the connection is encrypted depends on the URL (`http://` and `git://` are not encrypted).
 
 The servers you connect to receive what the connection requires, such as your IP address, your user name, and the paths of the files you open. How they handle it is up to their operators.
+
+## Opening files from Claude Code and other programs (MCP)
+
+rviewer listens for requests to open files only when you register an "MCP" resource (see the [README](README.md#claude-code-から頼んで開く-mcp-と-rv), in Japanese).
+
+- Listening: on a port of 127.0.0.1 on this computer, or on a port of 127.0.0.1 on your SSH host (forwarded to your computer over encrypted SSH). Requests without the correct token are refused. Depending on the server settings (`GatewayPorts yes`), the port can also be reached from outside the server, and that path is not encrypted.
+- What rviewer reads: to get the port and the token, it reads `rv.json`, the settings of the `rv` command. For SSH, it reads the file on the host.
+- What rviewer receives: the path of the file to open, and the extensions that may be opened with associated apps.
+- What rviewer returns: the file name and the app that opened it, or the reason why it was not opened. The reason may include the requested path, the path of the allowed folder, and paths on your computer. The contents of the file are not returned.
+- How the requesting program (such as Claude Code) handles this reply is up to that program.
 
 ## Markdown and the browser
 
@@ -137,7 +160,9 @@ The following are stored only on your computer. They are not encrypted.
 |---|---|
 | `config.json` | What you registered, the last folder and branch you viewed, display settings, the window size and position, and the arrangement and resolution of your displays (used to check whether the position can be restored) |
 | `known_hosts` | Host names and host keys of the SSH hosts that you confirmed |
-| Cache | Clones of git repositories (including their URLs), copies of files fetched over SSH and git, and HTML made from Markdown (including the contents of local documents) |
+| Cache | Clones of git repositories (including their URLs), copies of files fetched over SSH and git (including files on SSH hosts opened through MCP), and HTML made from Markdown (including the contents of local documents) |
+| `rv.json` | On the computer where you run the `rv` command (which may be your SSH host): the port, the token, and the allowed extensions. rviewer does not save the token |
+| `SKILL.md` | Instructions for Claude Code (`~/.claude/skills/rv/`), only if you let `rv --init` install it |
 | `error.log` | Records of startup failures, program faults (panics), and some display errors. It may contain file paths (which may include your Windows user name) and host names. When the environment variable `RVIEWER_DEBUG=1` is set, startup stages, the kinds of operations, and the GPU name and driver version are also written. rviewer has no code that writes the text or passwords you type. The file is shortened when it exceeds 200 KB |
 
 If you put a password or token in a git URL, it remains as is in `config.json` and in the cache. Use a git credential helper instead.
@@ -149,6 +174,7 @@ If you put a password or token in a git URL, it remains as is in `config.json` a
 - The locations are listed in the [README](README.md#設定とキャッシュの場所) (in Japanese). You can view or delete any of these files after you quit rviewer.
 - Deleting a resource in rviewer removes what you registered and its password, but the cache and the `known_hosts` entries remain. To remove them, delete the folder or file.
 - Uninstalling the Microsoft Store version removes all of the above (except files in a location you set with the environment variable `RVIEWER_DIR`). If you built rviewer yourself, they remain, so delete the folders.
+- `rv.json` and `SKILL.md` remain even if you uninstall rviewer. Delete them if you no longer need them (for the location of `rv.json`, see the [README](README.md#claude-code-から頼んで開く-mcp-と-rv), in Japanese).
 
 ## Microsoft Store
 

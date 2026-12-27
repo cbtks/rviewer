@@ -5,6 +5,7 @@
 //! rmemo の `remote` から、読み取りに要るものだけを写した。書き込み、`atomic_write`、Document、
 //! 保護操作、worker は持たない。
 //!
+//! - [`forward`] は、リモート ポート転送。閲覧の接続とは別に、SFTP を開かない接続を張る。
 //! - [`RemoteManager`] が接続のプールを持つ。キーは `(host 小文字, user, port or 22)` (config で解決する前の字面)。
 //!   rviewer では、リソースごとに 1 つ作る ([`hub`])。
 //! - 非同期の関数で、tokio の current_thread のランタイムの上で使う。同期の View からは [`hub::Hub`] 越しに呼ぶ
@@ -38,6 +39,9 @@ use crate::sshconfig::{self, SshConfigError};
 
 mod auth;
 mod connect;
+pub mod forward;
+#[cfg(test)]
+mod forward_tests;
 pub mod fs;
 #[cfg(test)]
 mod fs_tests;
@@ -542,6 +546,11 @@ impl RemoteManager {
             *s = Slot::new();
         }
         s.clone()
+    }
+
+    /// 接続の部品が共有するもの ([`forward`] が、閲覧と同じ設定で別の接続を張るのに使う)。
+    pub(crate) fn ctx(&self) -> &Ctx {
+        &self.ctx
     }
 
     /// プールにある接続先の数。

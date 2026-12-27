@@ -60,6 +60,7 @@ pub enum ResourceType {
     Local,
     Ssh,
     Git,
+    Mcp,
 }
 
 impl ResourceType {
@@ -68,6 +69,7 @@ impl ResourceType {
             ResourceType::Local => "local",
             ResourceType::Ssh => "ssh",
             ResourceType::Git => "git",
+            ResourceType::Mcp => "mcp",
         }
     }
 
@@ -76,6 +78,7 @@ impl ResourceType {
             "local" => Some(ResourceType::Local),
             "ssh" => Some(ResourceType::Ssh),
             "git" => Some(ResourceType::Git),
+            "mcp" => Some(ResourceType::Mcp),
             _ => None,
         }
     }
@@ -87,11 +90,46 @@ impl Serialize for ResourceType {
     }
 }
 
+/// MCP のリソースの待ち受ける場所。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum McpPlace {
+    /// このコンピューター。
+    #[default]
+    Local,
+    /// SSH の接続先 (リモート ポート転送で受ける)。
+    Ssh,
+}
+
+impl McpPlace {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            McpPlace::Local => "local",
+            McpPlace::Ssh => "ssh",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "local" => Some(McpPlace::Local),
+            "ssh" => Some(McpPlace::Ssh),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for McpPlace {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
 /// 参照対象 1 件。種類により使う項目が異なる。
 ///
 /// - local: `path` (ローカルのディレクトリ)
 /// - ssh: `host` (user@host や ~/.ssh/config の別名)、`port` (空なら既定)、`path` (リモートのディレクトリ)
 /// - git: `url` (https / ssh の URL)
+/// - mcp: `mcp_place` (local / ssh)、`path` (開いてよいフォルダ)。ssh なら `host` と `port` (SSH のポート)。
+///   待ち受けるポートとトークンは持たない (`rv.json` にある)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Resource {
     #[serde(rename = "type")]
@@ -101,6 +139,9 @@ pub struct Resource {
     pub host: String,
     pub port: String,
     pub url: String,
+    /// MCP のリソースだけが持つ (ほかの種類は `None` で、JSON に書かない)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_place: Option<McpPlace>,
     pub id: String,
 }
 
@@ -148,6 +189,7 @@ impl Resource {
             host: String::new(),
             port: String::new(),
             url: String::new(),
+            mcp_place: None,
             id: new_id(),
         }
     }
@@ -168,6 +210,10 @@ impl Resource {
                 format!("{}:{}", self.host, p)
             }
             ResourceType::Git => self.url.clone(),
+            ResourceType::Mcp => match self.mcp_place {
+                Some(McpPlace::Ssh) => format!("MCP ({})", self.host),
+                _ => "MCP (ローカル)".to_owned(),
+            },
         }
     }
 
@@ -183,6 +229,20 @@ impl Resource {
             }
             None => return Err("不明なリソース種別: None".to_owned()),
         };
+        let mcp_place = if kind == ResourceType::Mcp {
+            let p = get("mcp_place");
+            match p.as_deref().and_then(McpPlace::parse) {
+                Some(p) => Some(p),
+                None => {
+                    return Err(match p {
+                        Some(p) => format!("不明な MCP の待ち受ける場所: '{p}'"),
+                        None => "不明な MCP の待ち受ける場所: None".to_owned(),
+                    });
+                }
+            }
+        } else {
+            None
+        };
         Ok(Resource {
             kind,
             name: get("name").unwrap_or_default(),
@@ -190,6 +250,7 @@ impl Resource {
             host: get("host").unwrap_or_default(),
             port: get("port").unwrap_or_default(),
             url: get("url").unwrap_or_default(),
+            mcp_place,
             id: get("id").unwrap_or_else(new_id),
         })
     }
@@ -514,6 +575,98 @@ mod tests {
         assert_eq!(cfg2.appearance, "dark");
         assert!(!cfg2.markdown_line_numbers);
         assert_eq!(cfg2.markdown_html, "raw");
+    }
+
+    fn mcp(place: McpPlace, path: &str) -> Resource {
+        let mut r = Resource::new(ResourceType::Mcp);
+        r.mcp_place = Some(place);
+        r.path = path.to_owned();
+        r
+    }
+
+    #[test]
+    fn mcp_resources_round_trip() {
+        let iso = isolated();
+        let mut cfg = Config::at(LIN, &iso.env);
+        let a = mcp(McpPlace::Local, "~");
+        let mut b = mcp(McpPlace::Ssh, "~/work");
+        b.host = "user@example".into();
+        b.port = "2222".into();
+        cfg.add(a.clone());
+        cfg.add(b.clone());
+        cfg.save().unwrap();
+
+        let cfg2 = Config::at(LIN, &iso.env).load();
+        assert_eq!(cfg2.resources, [a, b]);
+        let v: Value = serde_json::from_str(&cfg2.to_json()).unwrap();
+        assert_eq!(v["resources"][0]["type"], "mcp");
+        assert_eq!(v["resources"][0]["mcp_place"], "local");
+        assert_eq!(v["resources"][1]["mcp_place"], "ssh");
+    }
+
+    #[test]
+    fn json_without_mcp_is_unchanged() {
+        let mut cfg = Config::new("config.json");
+        let mut r = local("/tmp");
+        r.id = "a".into();
+        cfg.add(r);
+        let expected = r#"{
+  "resources": [
+    {
+      "type": "local",
+      "name": "",
+      "path": "/tmp",
+      "host": "",
+      "port": "",
+      "url": "",
+      "id": "a"
+    }
+  ],
+  "locations": {},
+  "show_hidden": false,
+  "markdown_line_numbers": true,
+  "markdown_html": "safe",
+  "memo_command": "xmemo",
+  "geometry": "",
+  "sash": 0,
+  "appearance": "system"
+}
+"#;
+        assert_eq!(cfg.to_json(), expected);
+        // MCP 以外に書かれた mcp_place は読まない (書き戻さない)
+        let mut read = Config::new("config.json");
+        let warns = read.apply_json(
+            &expected.replace("\"url\": \"\",", "\"url\": \"\", \"mcp_place\": \"ssh\","),
+        );
+        assert!(warns.is_empty(), "{warns:?}");
+        assert_eq!(read.to_json(), expected);
+    }
+
+    #[test]
+    fn mcp_with_unknown_place_is_skipped() {
+        let mut cfg = Config::new("config.json");
+        let warns = cfg.apply_json(
+            r#"{"resources": [
+                {"type": "mcp", "mcp_place": "cloud", "path": "~", "id": "a"},
+                {"type": "mcp", "path": "~", "id": "b"},
+                {"type": "mcp", "mcp_place": 1, "path": "~", "id": "c"},
+                {"type": "mcp", "mcp_place": "local", "path": "~", "id": "d"}
+            ]}"#,
+        );
+        let ids: Vec<_> = cfg.resources.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["d"]);
+        assert_eq!(warns.len(), 3, "{warns:?}");
+        assert!(warns[0].contains("'cloud'"), "{warns:?}");
+    }
+
+    #[test]
+    fn mcp_display_names() {
+        assert_eq!(mcp(McpPlace::Local, "~").display_name(), "MCP (ローカル)");
+        let mut r = mcp(McpPlace::Ssh, "~");
+        r.host = "srv".into();
+        assert_eq!(r.display_name(), "MCP (srv)");
+        r.name = "開発機".into();
+        assert_eq!(r.display_name(), "開発機");
     }
 
     #[test]

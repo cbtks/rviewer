@@ -6,6 +6,7 @@
 ひとつの一覧で管理し、ツリーで中身を見るためのビューアです。
 [xviewer](https://github.com/cbtks/xviewer) (Python + tkinter) を、Rust と [Slint](https://slint.dev/) で作り直したものです。
 Ubuntu (Wayland / X11) と Windows 11 で動きます。
+SSH 先などの Claude Code に頼んで、ファイルを手元の画面に開くこともできます (「Claude Code から頼んで開く」)。
 
 ## 必要なもの
 
@@ -18,6 +19,7 @@ Windows で Microsoft Store 版を使うときは、Rust などのビルドの�
 | git コマンド | git リポジトリの参照 | git を使うなら必須 (Windows は Git for Windows) |
 | ssh コマンド (OpenSSH) | SSH の `ssh` コマンド版 | 任意。SSH の既定はライブラリ版 (russh) で、`ssh` コマンドは要らない。`~/.ssh/config` に ProxyCommand があるホストと、`RVIEWER_SSH=openssh` のときだけ使う |
 | xmemo ([rmemo](https://github.com/cbtks/rmemo)) | テキスト ファイルを開くエディタ | 任意。Windows の Microsoft Store 版の xmemo は 1.1.0 から使える。SSH のファイルをサーバー上で編集するには、引数の `/ssh:` に対応した版 (1.1.0 より後) が要る。無ければ Windows はメモ帳、Ubuntu は関連付けられたアプリ |
+| Python 3.9 以上 | コマンド `rv` (Claude Code から頼んで開く) | 任意。`rv` を実行するコンピューター (Claude Code が動くほう) に要る |
 | xdg-desktop-portal | 「参照...」のフォルダ選択 (Ubuntu) | 任意。GNOME なら入っている。無くても、フォルダは入力欄に直接書ける |
 | mingw-w64 (`gcc-mingw-w64-x86-64`) | Linux から Windows 向けにクロス ビルドするときと、`make check-windows` | 任意。リソース (アイコンとバージョン情報) の埋め込みに使う `windres` は、一緒に入る binutils にある |
 
@@ -131,7 +133,8 @@ make check-windows        # ビルドせずに、check と clippy だけを行�
 - ローカル ディレクトリ: フォルダ。「参照...」で OS のフォルダ選択を開けます。フォルダが無いときは「このまま登録しますか?」と確かめます。
 - リモート ディレクトリ (SSH): 接続先 (`user@host` や `~/.ssh/config` の Host 名)、ポート (1 から 65535。空なら `~/.ssh/config` の `Port`、無ければ 22)、フォルダ (空なら `~`)。
 - git リポジトリ: URL (`https://github.com/owner/repo.git`、`git@gitlab.com:group/repo.git` など)。入力すると、`判定: GitHub / https / github.com` のように、サービス、プロトコル、ホストを下に出します。
-- 表示名: 空にすると自動で決めます。ローカルはフォルダ名、SSH は `ホスト:フォルダ名` (フォルダが空なら `ホスト:~`)、git はリポジトリ名です。
+- MCP (Claude Code から開く): 待ち受ける場所と、開いてよいフォルダ。「Claude Code から頼んで開く」を見てください。
+- 表示名: 空にすると自動で決めます。ローカルはフォルダ名、SSH は `ホスト:フォルダ名` (フォルダが空なら `ホスト:~`)、git はリポジトリ名、MCP は `MCP (ローカル)` か `MCP (接続先)` です。
 
 入力に誤りがあるときは、ダイアログの中に赤字で出ます。
 「リソースを編集...」(左の「編集」) で変更、「リソースを削除」(左の「削除」) で削除 (確認が出ます。ファイルそのものは削除しません)、「↑」「↓」で並べ替えます。
@@ -159,7 +162,7 @@ make check-windows        # ビルドせずに、check と clippy だけを行�
 | PageUp / PageDown | 1 ページ分、上 / 下へ移る |
 | Space | 開閉する |
 | Enter | リソースの一覧: 開閉する。ファイルのツリー: ファイルを開く (フォルダは開閉する) |
-| F5 | 再読み込み |
+| F5 | 再読み込み (MCP のリソースを選んでいるときは「再接続」) |
 | Ctrl+N | リソースを追加 |
 | Ctrl+Q | 終了 |
 
@@ -219,6 +222,80 @@ SSH や git のファイルは、手元のキャッシュに元の名前で取�
   - 最大化、最小化、全画面のまま終了したときは、その前に保存した大きさと位置が残ります。最大化した状態は戻しません。
   - Wayland では、アプリがウィンドウの位置を扱えないので、位置は戻りません (大きさは戻ります)。
 
+## Claude Code から頼んで開く (MCP と rv)
+
+Claude Code に「README.md を rviewer で表示して」と頼むと、そのファイルが手元の画面で開きます。rviewer の「MCP」のリソースが 127.0.0.1 のポートで待ち受け、Claude Code が動くコンピューターに置くコマンド `rv` が、そこに開くよう頼みます。開くだけで、ファイルの中身は Claude Code に返りません。
+
+### 始め方 (Windows の rviewer と、SSH 先の Linux の Claude Code)
+
+1. Linux に `rv` を入れます。Python 3.9 以上が要ります。リポジトリがあれば `make install-rv` (`~/.local/bin/rv`。削除は `make uninstall-rv`)、無ければ [`tools/rv/rv`](tools/rv/rv) の 1 ファイルを `PATH` の通った場所に写して、`chmod +x` します。
+2. Linux で `rv --init` を実行します。設定 (`rv.json`) を作り、Claude Code の SKILL (`~/.claude/skills/rv/SKILL.md`) を置くかを尋ねます。
+3. Windows の rviewer で、リソースを追加します。種別は「MCP (Claude Code から開く)」、場所は「リモート (SSH)」、接続先とポート (SSH のポート) は SSH のリソースと同じ書き方です。フォルダは開いてよいフォルダ (初期値は `~`) で、この下のファイルだけを開きます。
+4. リソースを選ぶと、右に状態が出ます。「待ち受け中」になれば使えます。
+5. Claude Code に「〇〇 を rviewer で表示して」と頼みます。端末から `rv <ファイル>...` を実行しても開きます。
+
+MCP のリソースは、rviewer の起動と同時に待ち受けを始めます (選んでいなくても構いません)。開いた結果と断った理由は、ステータス バーにも出ます。
+
+- 同じコンピューターの Claude Code から使うときは、場所を「ローカル」にします。Windows では `make` を使わず、`rv` を好きな場所に写して `python <rv の場所> --init` を実行します。`RVIEWER_DIR` を使うときは、rviewer、`rv`、Claude Code で同じ値にします。
+- 追加できるのは、ローカルが 1 つ、SSH は接続先ごとに 1 つです。
+- パスワードや未知のホスト鍵の確認が要るときは、rviewer にダイアログが出ます。ファイルを開く途中で出たときは、答えた後に、もう一度頼んでください。
+
+状態は次のとおりです。「再接続」(F5) で、始め直せます。
+
+| 状態 | 意味 |
+|---|---|
+| 接続中 | 開始か、接続し直しの途中 |
+| 準備待ち | `rv.json` がありません。`rv --init` を実行すると、自動で待ち受けます。変わらないときは、画面に出る場所と、`rv --init` が表示した場所が同じかを確かめてください (`RVIEWER_DIR` を使うときは、両方で同じ値にします) |
+| 待ち受け中 | 使えます |
+| 切断 | 通信の失敗、ポートが使用中など。1 秒から 60 秒まで間隔を延ばしながら、自動で接続し直します |
+| 操作待ち | パスワードか未知のホスト鍵の確認が要ります。取り消したときは「再接続」で尋ね直します |
+| エラー | 認証の失敗、ホスト鍵の不一致、ProxyCommand など。原因を直してから「再接続」を押します |
+
+### rv の設定 (`rv.json`)
+
+場所は、Ubuntu などは `~/.config/rviewer/rv.json` (`XDG_CONFIG_HOME` は見ません)、Windows は `%APPDATA%\rviewer\rv.json` (Store 版の rviewer もここを読みます) です。`RVIEWER_DIR` があれば、その直下です。SSH の MCP では、rviewer は接続先の `~/.config/rviewer/rv.json` を読むので、接続先では `RVIEWER_DIR` を使わないでください。
+
+| 項目 | 内容 |
+|---|---|
+| `port` | 待ち受けるポート (既定 `8765`。`rv --init --port <番号>` で変えられます) |
+| `token` | 要求を確かめるトークン。`rv --init` が作ります (作り直しは `rv --init --new-token`) |
+| `extensions` | 関連付けられたアプリで開いてよい拡張子 |
+
+`port` か `token` を変えたら、rviewer で「再接続」を押してください。`extensions` の変更は、次の `rv` から効きます。
+
+トークンは `rv.json` にだけ残ります (Ubuntu などでは権限 0600)。rviewer はメモリの上にだけ持ち、保存も記録もしません。
+
+### 開くファイルと開き方
+
+開き方は窓の操作と同じです (Markdown はブラウザ、テキストは「テキストを開くコマンド」、ほかは関連付けられたアプリ)。
+
+- Markdown とテキストは、`extensions` に関係なく開きます。`.bat`、`.sh`、`.py`、`.html` などもテキストとして開くので、実行されません。「テキストを開くコマンド」が見つからないとき、Ubuntu では開きません (Windows はメモ帳で開きます)。
+- ほかの種類は、`extensions` にあるものだけを関連付けられたアプリで開きます。初期値は PDF、Office (`.xlsx` `.docx` `.pptx`、`.xls` `.doc` `.ppt`、`.odt` `.ods` `.odp`)、画像、音声、動画です。`.zip` などは、足せば開けます。
+- `.xls` `.doc` `.ppt` と ODF (`.ods` など) は、マクロを含んでいても拡張子では分かりません。Windows で SSH 先のものを開くときは、写しに「インターネットから」の印を付けるので、Office は「保護ビュー」で開くことがあり、既定ではマクロを止めます (止めるかどうかは Office の設定によります)。「ローカル」のファイルには印を付けません。
+- 実行される種類 (`.exe`、`.msi`、`.lnk`、`.url`、`.reg`、`.chm`、`.jar`、`.appimage`、`.deb`、`.rpm` など)、マクロ付きの Office (`.xlsm`、`.docm`、`.pptm` など)、ディスク イメージ、証明書などは、`extensions` に足しても断ります (表は [`policy.rs`](crates/rviewer-core/src/mcp/policy.rs))。中身がプログラムのファイルと、拡張子の無いバイナリも断ります。
+- 開いてよいフォルダの外のファイルは開きません。フォルダの中のシンボリック リンクでも、指す先が外なら断ります。
+- Markdown の HTML の扱いを「全てのタグをHTML表示(危険)」にしていても、「安全なタグのみHTML表示」で開きます。SSH 先の Markdown では、画像は `http(s)` と `data:` のものだけが出ます。
+
+SSH 先のファイルは、手元に取り寄せた写しを開きます (編集しても元には反映されません)。関連付けられたアプリで開くものは、中身が変わると `売上 (2).xlsx` のような別の名前で置くので、前の写しを開いたままでも新しい内容が開きます。7 日より古い写しは、次に同じファイルを開くときに消します。ただし、テキストを `/ssh:` に対応した xmemo で開くときは、サーバーのファイルを直接開くので、保存するとサーバーのファイルが変わります。
+
+### Claude Code の設定
+
+`rv` は Claude Code の設定を書き換えません。
+
+- 許可を尋ねられないようにするには、設定の `permissions.allow` に `Skill(rv)` と `Bash(rv *)` を足します (Windows では、`rv --init` が表示するものを足します)。
+- Claude Code のサンドボックスを有効にしていると、Linux では `rv` が 127.0.0.1 に届きません。`sandbox.excludedCommands` に `rv *` を足してください。
+
+### 制限と注意
+
+- 接続先の ProxyCommand には対応していません (ProxyJump は使えます)。`RVIEWER_SSH=openssh` でも、MCP はライブラリ版の SSH で接続します。
+- サーバーが `AllowTcpForwarding no` だと、リモートは使えません。
+- サーバーが `GatewayPorts yes` だと、サーバーの外からもポートに届きます。トークンが無い要求は断りますが、この経路の通信は暗号化されません。
+- 1 つのサーバーの同じ利用者には、同時に 1 つの rviewer だけがつなげます (同じポートを使うため)。
+- rviewer が待ち受けていない間に、同じサーバーのほかの利用者がそのポートを使うと、`rv` は相手にトークンを送ります。相手はそのトークンで、開いてよいフォルダの中のファイルを、あなたの画面で開かせられます。心当たりがあれば `rv --init --new-token` を実行して「再接続」を押してください。開いてよいフォルダを狭くしておくと、影響を小さくできます。
+- 同時に処理するのは 4 件までで、超えた分は断ります。SSH では、大きいファイルを取り寄せている間、次のファイルは待たされます。50 秒を超えると、`rv` は「取り寄せを続けています」と出して先に終わります。
+- Claude Code が動くコンピューターで、同じ利用者として動くプログラムは、トークンを読めます。開ける範囲は、開いてよいフォルダと上の種類の確認で決まります。
+- MCP に対応していない版の rviewer に戻して設定を保存すると、MCP のリソースの登録は消えます。
+
 ## SSH について
 
 - 既定はライブラリ版 (russh) です。`ssh` コマンドは使いません。接続は使い回します。`~/.ssh/config` の `HostName`、`User`、`Port`、`IdentityFile`、`ProxyJump` を使います。
@@ -241,7 +318,7 @@ URL にパスワードやトークンを書かないでください。URL は `c
 
 ## 設定とキャッシュの場所
 
-Windows の列は、自分でビルドした版の場所です。
+Windows の列は、自分でビルドした版の場所です。`rv` の設定 (`rv.json`) の場所は「rv の設定」を見てください。
 
 | | Ubuntu | Windows |
 |---|---|---|
@@ -267,7 +344,7 @@ Store 版 (MSIX のパッケージとして動く版) は、`%LOCALAPPDATA%\Pack
 | キャッシュ | `Local\rviewer\cache\` |
 | データ (`mermaid.min.js`、`error.log`) | `Local\rviewer\` |
 
-アンインストールすると、すべて消えます。環境変数 `RVIEWER_DIR` があれば、どちらの版もそちらを優先します (その場所のものは、アンインストールしても残ります)。
+アンインストールすると、すべて消えます (`rv` の `rv.json` は残ります)。環境変数 `RVIEWER_DIR` があれば、どちらの版もそちらを優先します (その場所のものは、アンインストールしても残ります)。
 
 自分でビルドした版の設定は引き継ぎません。使いたいときは、Store 版を 1 回起動して終了し、PowerShell で `config.json` を写します (Store 版の設定は上書きされます)。
 
@@ -292,7 +369,7 @@ Copy-Item "$env:APPDATA\rviewer\config.json" $dst
 
 | 項目 | 内容 |
 |---|---|
-| `resources` | リソースの一覧。各要素は `type` (`local` / `ssh` / `git`)、`name`、`path`、`host`、`port`、`url`、`id` |
+| `resources` | リソースの一覧。各要素は `type` (`local` / `ssh` / `git` / `mcp`)、`name`、`path`、`host`、`port`、`url`、`id`。`mcp` は `mcp_place` (`local` / `ssh`) も |
 | `locations` | リソースの `id` ごとの最後の場所 (`path`、git は `branch` も) |
 | `show_hidden` | 隠しファイルを表示するか (既定 `false`) |
 | `markdown_line_numbers` | Markdown に行番号を付けるか (既定 `true`) |
@@ -371,6 +448,7 @@ Mermaid の図 (言語名 `mermaid` のコード ブロック。大文字小文�
 
 利用者に見える違いです。
 
+- Claude Code などから頼まれたファイルを開く「MCP」のリソースと、コマンド `rv` を足しました。
 - Markdown の中の大きな Mermaid の図を、窓の幅まで広げます。クリックで拡大表示もできます。
 - ウィンドウの位置は、ディスプレイの構成が前回の終了時と同じときだけ戻します。Wayland では戻しません。xviewer の `config.json` を写したときは、大きさだけを引き継ぎます。
 - テキストを開くコマンドの既定は、`memo` でなく `xmemo` です。xviewer の `config.json` を写したときは、書かれているコマンド (変えていなければ `memo`) をそのまま使います。
@@ -392,7 +470,7 @@ Mermaid の図 (言語名 `mermaid` のコード ブロック。大文字小文�
 
 ```
 make build          # cargo build --workspace
-make test           # cargo test --workspace。画面は開かない
+make test           # cargo test --workspace と rv のテスト (Python)。画面は開かない
 make lint           # cargo fmt --check と cargo clippy -D warnings
 make check-windows  # Linux 上で Windows 向けの check と clippy (mingw-w64 が要る)
 ```
@@ -403,6 +481,7 @@ make check-windows  # Linux 上で Windows 向けの check と clippy (mingw-w64
 crates/rviewer-core/  GUI に依存しないロジック (設定、外観、View、git、SSH、Markdown、ファイルを開く、状態機械 model)
 crates/rviewer/       Slint の画面と実行ファイル
 packaging/msix/       Microsoft Store 向けのパッケージ (MSIX) のマニフェスト、画像、作成のスクリプト
+tools/rv/             コマンド rv (Python の 1 ファイル) とそのテスト
 ```
 
 ### MSIX の作成 (Windows)

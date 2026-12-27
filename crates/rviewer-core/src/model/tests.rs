@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::backends::{Entry, View};
-use crate::config::{Config, Resource, ResourceType};
+use crate::config::{Config, McpPlace, Resource, ResourceType};
 use crate::opener::{Launcher, OpenOptions, OpenedWith};
 use crate::osdep::{Env, Os};
 use crate::placement::{Display, WindowPosition};
@@ -21,8 +21,10 @@ use super::app::*;
 use super::files::DUMMY;
 use super::job::{Backend, Job, SystemBackend};
 use super::keys::{Key, KeyCode};
+use super::mcp::{McpPanel, McpStatus};
 use super::resources::{branch_iid, res_iid};
 use super::tree::{Row, RowsChange};
+use crate::mcp::{McpEvent, McpMessage, McpSink, McpState};
 
 // ---------------------------------------------------------------- 道具
 
@@ -98,6 +100,8 @@ struct TestBackend {
     hook: Mutex<Option<BranchesHook>>,
     refreshed: Mutex<Vec<String>>,
     log: Mutex<Vec<String>>,
+    /// 最後の `start_mcp` に渡された受け手。
+    sink: Mutex<Option<McpSink>>,
 }
 
 impl TestBackend {
@@ -109,6 +113,7 @@ impl TestBackend {
             hook: Mutex::new(None),
             refreshed: Mutex::new(Vec::new()),
             log: Mutex::new(Vec::new()),
+            sink: Mutex::new(None),
         })
     }
 
@@ -182,6 +187,22 @@ impl Backend for TestBackend {
     }
     fn drop_resource(&self, res_id: &str) {
         self.log.lock().unwrap().push(format!("drop:{res_id}"));
+    }
+    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, sink: McpSink) {
+        *self.sink.lock().unwrap() = Some(sink);
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("start_mcp:{}:{seq}", res.id));
+    }
+    fn stop_mcp(&self, res_id: &str) {
+        self.log.lock().unwrap().push(format!("stop_mcp:{res_id}"));
+    }
+    fn set_mcp_options(&self, options: &OpenOptions) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("mcp_options:{}", options.memo_command));
     }
     fn close_all(&self) {
         self.log.lock().unwrap().push("close_all".to_owned());
@@ -1781,4 +1802,578 @@ fn keys_start_from_the_ends_and_move_through_resources() {
     assert_eq!(h.res_sel(), Some(res_iid(&a.id)));
     // 選ぶたびに右の表示が切り替わる (存在しないフォルダなのでエラー)
     assert!(h.app.is_busy());
+}
+
+// ---------------------------------------------------------------- MCP のリソース
+
+fn mcp_res() -> Resource {
+    let mut r = Resource::new(ResourceType::Mcp);
+    r.name = "m".into();
+    r.mcp_place = Some(McpPlace::Ssh);
+    r.host = "me@host".into();
+    r.path = "~/work".into();
+    r
+}
+
+impl H {
+    /// MCP のリソース 1 つを起動した状態。開始の通し番号は 1。
+    fn mcp() -> (H, Resource) {
+        let res = mcp_res();
+        let mut h = H::new(vec![res.clone()]);
+        h.input(Input::Startup);
+        (h, res)
+    }
+
+    fn event(&mut self, res: &Resource, seq: u64, event: McpEvent) -> Update {
+        self.input(Input::Mcp {
+            res_id: res.id.clone(),
+            seq,
+            event,
+        })
+    }
+
+    fn mcp_state(&mut self, res: &Resource, seq: u64, state: McpState) -> Update {
+        self.event(res, seq, McpEvent::State(state))
+    }
+
+    fn select_res(&mut self, res: &Resource) -> Update {
+        self.click(Pane::Resources, &res_iid(&res.id))
+    }
+
+    fn edit(&mut self, res: &Resource) -> Update {
+        self.input(Input::ResourceEdited(res.clone()))
+    }
+
+    fn secondary(&self, res: &Resource) -> String {
+        self.res_row(&res_iid(&res.id)).unwrap().secondary
+    }
+
+    fn panel(&self) -> McpPanel {
+        self.app.mcp_panel().expect("MCP の表示が無い")
+    }
+
+    /// 記録を取り出す (取り出した分は消す)。
+    fn take_log(&self) -> Vec<String> {
+        std::mem::take(&mut *self.backend.log.lock().unwrap())
+    }
+
+    fn take_asks(&mut self) -> Vec<AskId> {
+        std::mem::take(&mut self.requests)
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r,
+                    Request::AskPassword { .. } | Request::ConfirmHostKey { .. }
+                )
+            })
+            .map(ask_id)
+            .collect()
+    }
+}
+
+fn start_log(res: &Resource, seq: u64) -> String {
+    format!("start_mcp:{}:{seq}", res.id)
+}
+
+fn stop_log(res: &Resource) -> String {
+    format!("stop_mcp:{}", res.id)
+}
+
+fn drop_log(res: &Resource) -> String {
+    format!("drop:{}", res.id)
+}
+
+fn need_password() -> McpState {
+    McpState::NeedsAction(Interaction::NeedPassword { retry: false })
+}
+
+#[test]
+fn startup_starts_only_mcp_resources() {
+    let (a, b) = (mcp_res(), mcp_res());
+    let mut h = H::new(vec![local("/x"), a.clone(), b.clone()]);
+    assert_eq!(h.secondary(&a), "MCP");
+    assert!(h.take_log().is_empty());
+    let u = h.input(Input::Startup);
+    assert_eq!(h.take_log(), [start_log(&a, 1), start_log(&b, 2)]);
+    assert_eq!(h.secondary(&a), "MCP: 接続中");
+    // 起動しただけでは、仕事もステータスもダイアログも出さない。
+    assert!(u.jobs.is_empty() && u.status.is_none() && u.requests.is_empty());
+}
+
+#[test]
+fn sink_given_by_the_ui_is_passed_to_the_backend() {
+    let res = mcp_res();
+    let mut h = H::new(vec![res.clone()]);
+    let got = Arc::new(Mutex::new(Vec::new()));
+    let g = got.clone();
+    h.app
+        .set_mcp_sink(Arc::new(move |m| g.lock().unwrap().push(m)));
+    h.input(Input::Startup);
+    let message = McpMessage {
+        res_id: res.id.clone(),
+        seq: 1,
+        event: McpEvent::State(McpState::Listening { port: 8765 }),
+    };
+    (h.backend.sink.lock().unwrap().as_ref().unwrap())(message);
+    let message = got.lock().unwrap().remove(0);
+    h.input(Input::from(message));
+    assert_eq!(h.secondary(&res), "MCP: 待ち受け中");
+}
+
+#[test]
+fn state_changes_update_row_and_panel_but_not_status() {
+    let (mut h, res) = H::mcp();
+    let u = h.select_res(&res);
+    assert!(u.jobs.is_empty() && u.requests.is_empty());
+    assert!(h.app.file_rows().is_empty());
+    assert_eq!(h.app.location(), "m");
+    let p = u.mcp_panel.unwrap().unwrap();
+    assert_eq!(
+        (
+            p.status,
+            p.state.as_str(),
+            p.place.as_str(),
+            p.folder.as_str()
+        ),
+        (McpStatus::Connecting, "接続中", "SSH: me@host", "~/work")
+    );
+    let status = h.app.status().clone();
+
+    let cases = [
+        (
+            McpState::Waiting {
+                reason: "rv の設定がありません: /d/rv.json".into(),
+            },
+            "準備待ち",
+            "/d/rv.json",
+            None,
+            "rv --init",
+        ),
+        (
+            McpState::Listening { port: 8765 },
+            "待ち受け中",
+            "",
+            Some(8765),
+            "",
+        ),
+        (
+            McpState::Disconnected {
+                reason: "ポートが使用中".into(),
+                port: Some(9),
+            },
+            "切断",
+            "ポートが使用中",
+            Some(9),
+            "自動で",
+        ),
+        (
+            McpState::Error {
+                reason: "認証に失敗".into(),
+            },
+            "エラー",
+            "認証に失敗",
+            None,
+            "再接続",
+        ),
+    ];
+    for (state, label, reason, port, guide) in cases {
+        let u = h.mcp_state(&res, 1, state);
+        assert!(u.status.is_none() && u.requests.is_empty(), "{label}");
+        let p = u.mcp_panel.unwrap().unwrap();
+        assert_eq!(p.state, label);
+        assert_eq!(p.reason.is_empty(), reason.is_empty(), "{label}");
+        assert!(
+            p.reason.contains(reason) && p.guide.contains(guide),
+            "{p:?}"
+        );
+        assert_eq!(p.port, port);
+        assert_eq!(h.secondary(&res), format!("MCP: {label}"));
+        assert_eq!(h.res_sel(), Some(res_iid(&res.id)));
+    }
+    assert_eq!(h.app.status(), &status);
+}
+
+#[test]
+fn panel_is_cleared_when_another_row_is_selected() {
+    let (res, other) = (mcp_res(), local("/x"));
+    let mut h = H::new(vec![res.clone(), other.clone()]);
+    h.backend.set_view(&other.id, tree_view());
+    assert!(h.app.mcp_panel().is_none());
+    h.select_res(&res);
+    // 同じ内容は送り直さない。
+    assert!(h.advance(1).mcp_panel.is_none());
+    let u = h.select_res(&other);
+    assert_eq!(u.mcp_panel, Some(None));
+    h.pump();
+    assert!(!h.app.file_rows().is_empty());
+    // 前のリソースの中身は、MCP を選ぶと消える。
+    h.select_res(&res);
+    assert!(h.app.file_rows().is_empty());
+    assert!(h.app.current_resource().is_none());
+}
+
+#[test]
+fn view_operations_do_nothing_for_mcp() {
+    let (mut h, res) = H::mcp();
+    h.select_res(&res);
+    h.take_log();
+    h.input(Input::Command(Command::ToggleHidden));
+    h.input(Input::ContextItem(ContextItem::Open));
+    h.input(Input::ContextItem(ContextItem::CopyPath));
+    h.input(Input::Focus(Pane::Files));
+    h.key(KeyCode::Enter);
+    let u = h.rclick(Pane::Resources, Some(&res_iid(&res.id)));
+    assert!(u.context_menu.is_none());
+    h.advance(10_000);
+    assert!(h.jobs.is_empty() && h.requests.is_empty() && h.take_log().is_empty());
+    assert!(!h.reload_config().locations.contains_key(&res.id));
+}
+
+#[test]
+fn reconnect_by_command_and_f5() {
+    let (mut h, res) = H::mcp();
+    h.take_log();
+    h.input(Input::Command(Command::Reconnect));
+    assert!(h.take_log().is_empty(), "何も選んでいない");
+    h.select_res(&res);
+    h.mcp_state(&res, 1, McpState::Listening { port: 1 });
+    h.input(Input::Command(Command::Reconnect));
+    assert_eq!(h.take_log(), [start_log(&res, 2)]);
+    assert_eq!(h.panel().status, McpStatus::Connecting);
+    h.key(KeyCode::F5);
+    h.input(Input::Command(Command::Refresh));
+    assert_eq!(h.take_log(), [start_log(&res, 3), start_log(&res, 4)]);
+    assert!(h.jobs.is_empty());
+}
+
+#[test]
+fn reconnect_ignores_other_kinds() {
+    let other = local("/x");
+    let mut h = H::new(vec![other.clone()]);
+    h.backend.set_view(&other.id, tree_view());
+    h.select_res(&other);
+    h.pump();
+    h.input(Input::Command(Command::Reconnect));
+    assert!(h.jobs.is_empty() && h.take_log().is_empty());
+}
+
+#[test]
+fn stale_events_are_dropped() {
+    let (mut h, res) = H::mcp();
+    h.select_res(&res);
+    h.input(Input::Command(Command::Reconnect));
+    let status = h.app.status().clone();
+    for event in [
+        McpEvent::State(need_password()),
+        McpEvent::Refused("だめ".into()),
+        McpEvent::Interaction(Interaction::NeedPassword { retry: false }),
+    ] {
+        let u = h.event(&res, 1, event);
+        assert!(u.status.is_none() && u.requests.is_empty() && u.mcp_panel.is_none());
+    }
+    assert_eq!(h.secondary(&res), "MCP: 接続中");
+    assert_eq!(h.app.status(), &status);
+    // 削除したリソースの知らせ
+    h.input(Input::RemoveConfirmed(res.id.clone()));
+    let u = h.event(&res, 2, McpEvent::Failed("x".into()));
+    assert!(u.status.is_none());
+}
+
+#[test]
+fn add_starts_and_delete_stops_then_drops_connection() {
+    let mut h = H::new(vec![]);
+    let res = mcp_res();
+    let u = h.input(Input::ResourceAdded(res.clone()));
+    assert_eq!(h.take_log(), [start_log(&res, 1)]);
+    assert_eq!(u.mcp_panel.unwrap().unwrap().res_id, res.id);
+    assert_eq!(h.secondary(&res), "MCP: 接続中");
+
+    let u = h.input(Input::RemoveConfirmed(res.id.clone()));
+    assert_eq!(u.mcp_panel, Some(None));
+    // 停止は仕事にする。待ちの表示は出さない。
+    assert_eq!(u.jobs.len(), 1);
+    assert!(u.busy.is_none() && u.status.is_none() && !h.app.is_busy());
+    assert!(h.take_log().is_empty());
+    h.pump();
+    assert_eq!(h.take_log(), [stop_log(&res), drop_log(&res)]);
+    assert!(h.reload_config().resources.is_empty());
+}
+
+#[test]
+fn delete_before_startup_only_drops_connection() {
+    let res = mcp_res();
+    let mut h = H::new(vec![res.clone()]);
+    h.input(Input::RemoveConfirmed(res.id.clone()));
+    assert!(h.jobs.is_empty());
+    assert_eq!(h.take_log(), [drop_log(&res)]);
+}
+
+#[test]
+fn editing_only_the_name_keeps_listening() {
+    let (mut h, mut res) = H::mcp();
+    h.mcp_state(&res, 1, McpState::Listening { port: 1 });
+    h.take_log();
+    res.name = "new".into();
+    h.edit(&res);
+    assert!(h.jobs.is_empty() && h.take_log().is_empty());
+    assert_eq!(h.secondary(&res), "MCP: 待ち受け中");
+    assert_eq!(h.panel().title, "new");
+    // 通し番号は変わらない
+    h.mcp_state(&res, 1, McpState::Connecting);
+    assert_eq!(h.secondary(&res), "MCP: 接続中");
+}
+
+#[test]
+fn editing_the_folder_restarts_and_keeps_connection() {
+    let (mut h, mut res) = H::mcp();
+    h.take_log();
+    res.path = "/srv".into();
+    h.edit(&res);
+    assert!(h.jobs.is_empty());
+    assert_eq!(h.take_log(), [start_log(&res, 2)]);
+}
+
+#[test]
+fn editing_the_target_stops_drops_then_starts() {
+    let changes: [fn(&mut Resource); 3] = [
+        |r| r.host = "me@other".into(),
+        |r| r.port = "2222".into(),
+        |r| {
+            r.mcp_place = Some(McpPlace::Local);
+            r.host.clear();
+        },
+    ];
+    for change in changes {
+        let (mut h, mut res) = H::mcp();
+        h.take_log();
+        change(&mut res);
+        h.edit(&res);
+        assert!(h.take_log().is_empty(), "停止が終わるまで始めない");
+        assert_eq!(h.secondary(&res), "MCP: 接続中");
+        h.pump();
+        assert_eq!(
+            h.take_log(),
+            [stop_log(&res), drop_log(&res), start_log(&res, 2)]
+        );
+    }
+}
+
+/// 停止の仕事を待っている間の操作で、新しい待ち受けが後から止められることはない。
+#[test]
+fn late_stop_never_kills_a_newer_start() {
+    let (mut h, mut res) = H::mcp();
+    h.take_log();
+    res.host = "me@b".into();
+    h.edit(&res);
+    let mut jobs = h.take_jobs();
+    assert_eq!(jobs.len(), 1);
+    // 待っている間の再接続と編集は、始めも止めもしない。
+    h.input(Input::Command(Command::Reconnect));
+    res.host = "me@c".into();
+    h.edit(&res);
+    res.path = "/srv".into();
+    h.edit(&res);
+    assert!(h.jobs.is_empty() && h.take_log().is_empty());
+    // 待っている間の知らせ (止める前の待ち受け) は捨てる。
+    h.mcp_state(&res, 1, McpState::Listening { port: 1 });
+    assert_eq!(h.secondary(&res), "MCP: 接続中");
+    h.run(jobs.remove(0));
+    assert_eq!(
+        h.take_log(),
+        [stop_log(&res), drop_log(&res), start_log(&res, 2)]
+    );
+    assert!(h.jobs.is_empty());
+}
+
+#[test]
+fn delete_while_stopping_does_not_start_again() {
+    let (mut h, mut res) = H::mcp();
+    h.take_log();
+    res.host = "me@b".into();
+    h.edit(&res);
+    h.input(Input::RemoveConfirmed(res.id.clone()));
+    h.pump();
+    assert_eq!(h.take_log(), [stop_log(&res), drop_log(&res)]);
+}
+
+#[test]
+fn changing_the_kind_stops_and_coming_back_waits_for_the_stop() {
+    let (mut h, res) = H::mcp();
+    h.take_log();
+    let mut other = local("/x");
+    other.id = res.id.clone();
+    h.backend.set_view(&res.id, tree_view());
+    let u = h.edit(&other);
+    assert_eq!(u.mcp_panel, None, "まだ何も出していない");
+    assert!(h.app.mcp_panel().is_none());
+    assert_eq!(h.take_log(), [drop_log(&res)]);
+    // 停止の前に MCP に戻す。
+    h.edit(&res);
+    assert_eq!(h.take_log(), [drop_log(&res)]);
+    h.pump();
+    assert_eq!(h.take_log(), [stop_log(&res), start_log(&res, 2)]);
+}
+
+#[test]
+fn quit_does_not_restart_after_a_pending_stop() {
+    let (mut h, mut res) = H::mcp();
+    res.host = "me@b".into();
+    h.edit(&res);
+    h.take_log();
+    h.input(Input::Quit {
+        geometry: String::new(),
+        sash: -1,
+        position: None,
+    });
+    h.pump();
+    assert!(!h.take_log().iter().any(|l| l.starts_with("start_mcp")));
+}
+
+#[test]
+fn settings_for_opening_are_passed_to_mcp() {
+    let mut h = H::new(vec![]);
+    h.input(Input::MemoCommand("ed".into()));
+    h.input(Input::Command(Command::ToggleMarkdownLineNumbers));
+    h.input(Input::Command(Command::SetMarkdownHtml("text".into())));
+    assert_eq!(h.take_log(), ["mcp_options:ed"; 3]);
+}
+
+#[test]
+fn needs_action_asks_then_restarts() {
+    let (mut h, res) = H::mcp();
+    h.take_log();
+    h.mcp_state(&res, 1, need_password());
+    assert_eq!(h.secondary(&res), "MCP: 操作待ち");
+    let Some(Request::AskPassword { prompt, .. }) = h.requests.last() else {
+        panic!("パスワードを尋ねていない");
+    };
+    assert!(prompt.contains("MCP のリソース「m」") && prompt.contains("me@host"));
+    let ask = h.take_asks()[0];
+    assert!(h.app.is_ask_pending(ask));
+    h.input(Input::Password {
+        ask,
+        password: Some("pw".into()),
+    });
+    assert_eq!(
+        h.take_log(),
+        [format!("password:{}:pw", res.id), start_log(&res, 2)]
+    );
+    assert!(!h.app.is_ask_pending(ask));
+
+    let key = Interaction::UnknownHostKey {
+        host: "host".into(),
+        key_type: "ssh-ed25519".into(),
+        fingerprint: "SHA256:x".into(),
+    };
+    h.mcp_state(&res, 2, McpState::NeedsAction(key));
+    let ask = h.take_asks()[0];
+    h.input(Input::HostKey { ask, accept: true });
+    assert_eq!(
+        h.take_log(),
+        [format!("hostkey:{}:SHA256:x", res.id), start_log(&res, 3)]
+    );
+}
+
+#[test]
+fn cancelled_dialog_leaves_it_waiting_until_reconnect() {
+    let (mut h, res) = H::mcp();
+    h.select_res(&res);
+    h.mcp_state(&res, 1, need_password());
+    let ask = h.take_asks()[0];
+    h.take_log();
+    h.input(Input::Password {
+        ask,
+        password: None,
+    });
+    assert!(h.take_log().is_empty());
+    assert_eq!(h.panel().status, McpStatus::NeedsAction);
+    h.input(Input::Command(Command::Reconnect));
+    h.mcp_state(&res, 2, need_password());
+    assert_eq!(h.take_asks().len(), 1);
+}
+
+#[test]
+fn answers_after_edit_or_delete_are_discarded() {
+    for delete in [false, true] {
+        let (mut h, mut res) = H::mcp();
+        h.mcp_state(&res, 1, need_password());
+        let ask = h.take_asks()[0];
+        if delete {
+            h.input(Input::RemoveConfirmed(res.id.clone()));
+        } else {
+            res.path = "/srv".into();
+            h.edit(&res);
+        }
+        assert!(!h.app.is_ask_pending(ask));
+        h.take_log();
+        h.input(Input::Password {
+            ask,
+            password: Some("pw".into()),
+        });
+        assert!(h.take_log().is_empty());
+    }
+}
+
+#[test]
+fn dialogs_are_not_stacked_for_one_resource() {
+    let (mut h, res) = H::mcp();
+    h.take_log();
+    let interaction = McpEvent::Interaction(Interaction::NeedPassword { retry: false });
+    h.event(&res, 1, interaction.clone());
+    h.event(&res, 1, interaction);
+    // 答えを覚えるだけの問い合わせの間に、待ち受けにも要ると分かった。
+    h.mcp_state(&res, 1, need_password());
+    let asks = h.take_asks();
+    assert_eq!(asks.len(), 1);
+    h.input(Input::Password {
+        ask: asks[0],
+        password: Some("pw".into()),
+    });
+    assert_eq!(
+        h.take_log(),
+        [format!("password:{}:pw", res.id), start_log(&res, 2)]
+    );
+}
+
+#[test]
+fn interaction_while_opening_stores_the_answer_without_restart() {
+    let (mut h, res) = H::mcp();
+    h.mcp_state(&res, 1, McpState::Listening { port: 1 });
+    h.take_log();
+    h.event(
+        &res,
+        1,
+        McpEvent::Interaction(Interaction::NeedPassword { retry: false }),
+    );
+    let ask = h.take_asks()[0];
+    h.input(Input::Password {
+        ask,
+        password: Some("pw".into()),
+    });
+    assert_eq!(h.take_log(), [format!("password:{}:pw", res.id)]);
+    assert_eq!(h.secondary(&res), "MCP: 待ち受け中");
+    assert!(h.app.status().text.contains("もう一度頼んで"));
+}
+
+#[test]
+fn open_results_go_to_the_status_bar_without_dialogs() {
+    let (mut h, res) = H::mcp();
+    h.event(
+        &res,
+        1,
+        McpEvent::Opened {
+            name: "a.md".into(),
+            how: OpenedWith::Browser,
+        },
+    );
+    assert_eq!(h.app.status().text, OpenedWith::Browser.status_text("a.md"));
+    assert!(!h.app.status().error);
+    for event in [
+        McpEvent::Refused("開けない種類です: /a.exe".into()),
+        McpEvent::Failed("開けませんでした: /b\n詳細".into()),
+    ] {
+        h.event(&res, 1, event);
+        assert!(h.app.status().error && !h.app.status().text.contains('\n'));
+    }
+    assert!(h.requests.is_empty() && h.jobs.is_empty());
 }

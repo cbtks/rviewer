@@ -13,6 +13,7 @@ use crate::config::{Config, Resource, ResourceType};
 use crate::gitrepo;
 use crate::osdep::{Env, Os};
 
+use super::mcp::McpStatus;
 use super::tree::{Icon, Node, Tree};
 
 /// 読み込み前の目印の行の id の末尾。
@@ -61,6 +62,7 @@ fn kind_label(kind: ResourceType) -> &'static str {
         ResourceType::Local => "ローカル",
         ResourceType::Ssh => "SSH",
         ResourceType::Git => "",
+        ResourceType::Mcp => "MCP",
     }
 }
 
@@ -69,6 +71,7 @@ fn kind_label(kind: ResourceType) -> &'static str {
 /// - local: `~` を展開して正規化したパスの最後の部分 (無ければパスそのもの)。
 /// - ssh: `ホスト:最後のフォルダ名` (パスが空か `/` と `~` だけなら `~`)。
 /// - git: URL の最後の部分 (`.git` を除く)。
+/// - mcp: `MCP (ローカル)` か `MCP (接続先)`。
 pub fn default_name(res: &Resource, os: Os, env: &Env) -> String {
     match res.kind {
         ResourceType::Local => {
@@ -89,6 +92,12 @@ pub fn default_name(res: &Resource, os: Os, env: &Env) -> String {
             format!("{}:{}", res.host, tail)
         }
         ResourceType::Git => gitrepo::repo_name(&res.url),
+        // 名前が空のときの表示と同じ
+        ResourceType::Mcp => Resource {
+            name: String::new(),
+            ..res.clone()
+        }
+        .display_name(),
     }
 }
 
@@ -180,11 +189,24 @@ impl ResourceList {
                             .secondary(kind_label(r.kind)),
                         ResourceType::Ssh => Node::new(iid, r.display_name(), Icon::Remote)
                             .secondary(kind_label(r.kind)),
+                        ResourceType::Mcp => Node::new(iid, r.display_name(), Icon::Mcp)
+                            .secondary(kind_label(r.kind)),
                     }
                 })
                 .collect();
         self.tree.clear();
         self.tree.set_children(None, nodes);
+    }
+
+    /// MCP のリソースの行に、状態を出す。選択と開閉は変えない。
+    pub fn set_mcp_status(&mut self, rid: &str, status: McpStatus) {
+        if let Some(node) = self.tree.node_mut(&res_iid(rid)) {
+            let kind = kind_label(ResourceType::Mcp);
+            node.secondary = match status {
+                McpStatus::Stopped => kind.to_owned(),
+                s => format!("{kind}: {}", s.label()),
+            };
+        }
     }
 
     /// 選んでいる行のリソース (ブランチの行ならその親のリソース)。

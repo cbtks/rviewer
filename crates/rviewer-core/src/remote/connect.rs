@@ -2,6 +2,7 @@
 //!
 //! 接続 (元の `_open_connection` / `_connect_target`): TCP (または踏み台のチャネル) → ホスト鍵の確認
 //! → 認証 → SFTP。ProxyJump の各段を、config で解決し、ホスト鍵を確かめ、認証しながらつなぐ。
+//! SFTP の手前まで ([`open_link`]) は、ポート転送 ([`super::forward`]) も使う。
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -9,10 +10,11 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use russh::Disconnect;
 use russh::client::{self, Config};
 use russh::keys::PublicKeyOrCertificate;
+use russh::{Channel, ChannelOpenFailure, Disconnect};
 use russh_sftp::client::SftpSession;
+use tokio::sync::{mpsc, watch};
 
 use super::auth::{self, AuthFail};
 use super::hostkey::{self, Check};
@@ -83,6 +85,16 @@ async fn with_budget<T>(
     }
 }
 
+// ---- 転送のチャネルの送り先 ----
+
+/// サーバーから来た転送のチャネルを渡す先。転送を頼む接続 (最終の接続先) の [`ClientHandler`] だけが持つ。
+#[derive(Clone)]
+pub(crate) struct ForwardSink {
+    pub channels: mpsc::Sender<Channel<client::Msg>>,
+    /// 送らない。持ち主の `ClientHandler` は接続の終わりで捨てられるので、受け側は終わりが分かる。
+    pub _alive: Arc<watch::Sender<()>>,
+}
+
 // ---- ホスト鍵の確認 ----
 
 pub(crate) struct ClientHandler {
@@ -95,6 +107,8 @@ pub(crate) struct ClientHandler {
     clock: Arc<PauseClock>,
     /// 拒否した理由 (接続の呼び出し元が受け取る)。
     verdict: Arc<Mutex<Option<RemoteError>>>,
+    /// 無ければ、転送のチャネルは拒否する (閲覧の接続と踏み台)。
+    forward: Option<ForwardSink>,
 }
 
 impl ClientHandler {
@@ -106,6 +120,33 @@ impl ClientHandler {
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    // russh の既定は受け入れなので、必ず実装する。コールバックの中では接続の処理が止まるので、待たない。
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some(sink) = &self.forward else {
+            reply
+                .reject(ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        match sink.channels.try_reserve() {
+            Ok(permit) => {
+                reply.accept().await;
+                permit.send(channel);
+            }
+            Err(_) => reply.reject(ChannelOpenFailure::ResourceShortage).await,
+        }
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -191,6 +232,7 @@ async fn handshake<R>(
     tgt: &ResolvedTarget,
     stream: R,
     skip: &HashSet<String>,
+    forward: Option<&ForwardSink>,
 ) -> Result<Handle, AuthFail>
 where
     R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -227,6 +269,7 @@ where
         entries,
         clock: clock.clone(),
         verdict: verdict.clone(),
+        forward: forward.cloned(),
     };
     let r = with_budget(
         &clock,
@@ -254,6 +297,7 @@ async fn connect_target(
     ctx: &Arc<Ctx>,
     tgt: &ResolvedTarget,
     via: Option<&Handle>,
+    forward: Option<&ForwardSink>,
 ) -> Result<Handle, RemoteError> {
     let mut skip: HashSet<String> = HashSet::new();
     loop {
@@ -275,7 +319,7 @@ async fn connect_target(
                     Ok(Ok(s)) => s,
                 };
                 let _ = tcp.set_nodelay(true);
-                handshake(ctx, tgt, tcp, &skip).await
+                handshake(ctx, tgt, tcp, &skip, forward).await
             }
             Some(jump) => {
                 let ch = tokio::time::timeout(
@@ -303,7 +347,7 @@ async fn connect_target(
                         )));
                     }
                 };
-                handshake(ctx, tgt, ch.into_stream(), &skip).await
+                handshake(ctx, tgt, ch.into_stream(), &skip, forward).await
             }
         };
         match r {
@@ -328,11 +372,52 @@ fn check_user(t: &ResolvedTarget) -> Result<(), RemoteError> {
     }
 }
 
+/// 踏み台を通して、最終の接続先まで張った接続 (認証まで)。
+pub(crate) struct Link {
+    pub handle: Handle,
+    /// ProxyJump の途中の接続 (閉じるまで保つ)。
+    pub hops: Vec<Handle>,
+}
+
+impl Link {
+    /// 接続先から順に切る。
+    pub async fn disconnect(&self) {
+        disconnect(&self.handle).await;
+        disconnect_all(&self.hops).await;
+    }
+}
+
+async fn disconnect_all(hops: &[Handle]) {
+    for h in hops.iter().rev() {
+        disconnect(h).await;
+    }
+}
+
 /// 接続を張る。戻り値は接続と、ログ用の `user@host:port`。
 pub(crate) async fn open_connection(
     ctx: &Arc<Ctx>,
     loc: &RemoteLocation,
 ) -> Result<(Live, String), RemoteError> {
+    let (link, tgt) = open_link(ctx, loc, None).await?;
+    match open_sftp(ctx, &link.handle, &tgt).await {
+        Ok(conn) => {
+            let Link { handle, hops } = link;
+            Ok((Live { handle, hops, conn }, label(&tgt)))
+        }
+        Err(e) => {
+            link.disconnect().await;
+            Err(e)
+        }
+    }
+}
+
+/// config を解いて、踏み台を通して最終の接続先まで張る。`forward` は、最終の接続先にだけ渡す。
+/// config の誤り (ProxyCommand を含む) は、どこにも接続する前に返す。
+pub(crate) async fn open_link(
+    ctx: &Arc<Ctx>,
+    loc: &RemoteLocation,
+    forward: Option<&ForwardSink>,
+) -> Result<(Link, ResolvedTarget), RemoteError> {
     let o = &ctx.opts;
     let cfg = SshConfig::load(o.os, &o.env)?;
     let tgt = sshconfig::resolve(&cfg, &loc.host, loc.user.as_deref(), loc.port, &o.env)?;
@@ -345,12 +430,10 @@ pub(crate) async fn open_connection(
         chain.push(node);
     }
     let mut hops: Vec<Handle> = Vec::new();
-    match build(ctx, &chain, &tgt, &mut hops).await {
-        Ok((handle, conn)) => Ok((Live { handle, hops, conn }, label(&tgt))),
+    match build(ctx, &chain, &tgt, &mut hops, forward).await {
+        Ok(handle) => Ok((Link { handle, hops }, tgt)),
         Err(e) => {
-            for h in hops.iter().rev() {
-                disconnect(h).await;
-            }
+            disconnect_all(&hops).await;
             Err(e)
         }
     }
@@ -361,24 +444,18 @@ async fn build(
     chain: &[ResolvedTarget],
     tgt: &ResolvedTarget,
     hops: &mut Vec<Handle>,
-) -> Result<(Handle, Conn), RemoteError> {
+    forward: Option<&ForwardSink>,
+) -> Result<Handle, RemoteError> {
     for node in chain {
         ctx.log(&format!(
             "踏み台に接続: {} (経由先 {})",
             label(node),
             label(tgt)
         ));
-        let h = connect_target(ctx, node, hops.last()).await?;
+        let h = connect_target(ctx, node, hops.last(), None).await?;
         hops.push(h);
     }
-    let handle = connect_target(ctx, tgt, hops.last()).await?;
-    match open_sftp(ctx, &handle, tgt).await {
-        Ok(conn) => Ok((handle, conn)),
-        Err(e) => {
-            disconnect(&handle).await;
-            Err(e)
-        }
-    }
+    connect_target(ctx, tgt, hops.last(), forward).await
 }
 
 async fn open_sftp(ctx: &Ctx, handle: &Handle, tgt: &ResolvedTarget) -> Result<Conn, RemoteError> {

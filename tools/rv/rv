@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""rviewer の「MCP」のリソースに、ファイルを開くよう頼むコマンド。
+
+標準ライブラリだけを使う 1 つのファイル。SKILL の文章も中に持つので、写すだけで使える。
+"""
+# 古い Python でも次の確認まで進めるよう、f-string などの新しい構文を使わない。
+import sys
+
+if sys.version_info < (3, 9):
+    sys.stderr.write("rv: Python 3.9 以上が必要です (今は %d.%d)\n" % sys.version_info[:2])
+    sys.exit(1)
+
+import http.client
+import json
+import os
+import secrets
+import socket
+import tempfile
+
+VERSION = "1.0.0"
+DEFAULT_PORT = 8765
+TIMEOUT = 60
+PROTOCOL = "2026-07-28"
+WINDOWS = os.name == "nt"
+
+# crates/rviewer-core/src/mcp/policy.rs の DEFAULT_EXTENSIONS と同じ (順序も。test_rv.py が確かめる)
+DEFAULT_EXTENSIONS = (
+    ".pdf .xlsx .xls .docx .doc .pptx .ppt .odt .ods .odp "
+    ".png .jpg .jpeg .gif .bmp .webp .tif .tiff .ico .heic .heif .avif "
+    ".mp3 .wav .flac .ogg .opus .m4a .aac .wma "
+    ".mp4 .m4v .mkv .webm .mov .avi .wmv .mpg .mpeg"
+).split()
+
+USAGE = """使い方:
+  rv [--] <ファイル>...   rviewer でファイルを開く
+  rv --init               設定 (rv.json) を作り、Claude Code の SKILL を置くか尋ねる
+      --port <番号>       待ち受けるポート (新しく作るときの既定は 8765)
+      --new-token         トークンを作り直す
+      --skill             尋ねずに SKILL を置く
+  rv -h, --help           この使い方
+  rv -V, --version        版
+"""
+
+SKILL_TEMPLATE = """---
+name: rv
+description: 利用者がファイルを「rviewer で表示して」「rviewer で開いて」「開いて見せて」と頼んだときに使う。rv コマンドで、利用者の画面の rviewer にファイルを開かせる。
+allowed-tools:{allowed}
+---
+
+# rviewer でファイルを表示する
+
+利用者が指定したファイルは、次のコマンドで開く。
+
+```sh
+{command} "<ファイルのパス>"
+```
+
+- 複数のファイルは `{command} "a.md" "b.xlsx"` のように並べる。
+- このコマンドは単独で実行する。`cd`、パイプ、`&&` などとつなげない。
+- 開くだけで、中身は返らない。先にファイルを読む必要はない。
+- 失敗したら、出力をそのまま利用者に伝える。別の方法 (ほかのコマンドやブラウザ) で開こうとしない。
+- `rv` の設定 (`rv.json`) は読まず、書き換えない。
+"""
+
+# 出力してはいけない文字列 (トークン)
+_hidden = []
+
+
+class Error(Exception):
+    """利用者に伝える失敗。"""
+
+
+class Fatal(Error):
+    """残りのファイルを試しても同じになる失敗。"""
+
+
+def say(text, stream=None):
+    stream = stream or sys.stdout
+    for secret in _hidden:
+        text = text.replace(secret, "***")
+    stream.write(text + "\n")
+    stream.flush()
+
+
+def warn(text):
+    say(text, sys.stderr)
+
+
+# ---- 場所 ----
+
+def script_path():
+    return os.path.abspath(__file__)
+
+
+def command_words(windows=WINDOWS, script=None):
+    """SKILL や案内に書く、rv を実行するコマンド。"""
+    if not windows:
+        return "rv"
+    # `/` 区切りなら、Git Bash でも PowerShell でも同じに読める
+    return 'python "%s"' % (script or script_path()).replace("\\", "/")
+
+
+def config_path():
+    """rv.json の場所。rviewer が読む場所に合わせる。
+
+    XDG_CONFIG_HOME は見ない。rviewer はリモートの rv.json を SFTP で読むので、
+    サーバー側の環境変数が分からないため。
+    """
+    base = os.environ.get("RVIEWER_DIR")
+    if not base:
+        home = os.path.expanduser("~")
+        if WINDOWS:
+            appdata = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+            base = os.path.join(appdata, "rviewer")
+        else:
+            base = os.path.join(home, ".config", "rviewer")
+    return os.path.join(base, "rv.json")
+
+
+def skill_path():
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    return os.path.join(base, "skills", "rv", "SKILL.md")
+
+
+# ---- 設定 ----
+
+def valid_port(port):
+    return type(port) is int and 1 <= port <= 65535
+
+
+def valid_token(token):
+    # HTTP のヘッダーに入れるので、空白の無い ASCII に限る
+    return (isinstance(token, str) and len(token) >= 32
+            and all("!" <= c <= "~" for c in token))
+
+
+def load_config(path):
+    """rv.json を読む。無ければ None。値の確認は呼び出し側で行う。"""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise Error("rv: %s を読めません: %s" % (path, e.strerror))
+    except ValueError:
+        raise broken(path, "JSON として読めません")
+    if not isinstance(config, dict):
+        raise broken(path, "JSON のオブジェクトではありません")
+    if valid_token(config.get("token")):
+        _hidden.append(config["token"])
+    return config
+
+
+def broken(path, why):
+    return Error(
+        "rv: 設定が壊れています (%s): %s\n"
+        "直すか、ファイルを別の名前に移してから %s --init を実行してください" % (why, path, command_words()))
+
+
+def check_config(path, config, keys=("port", "token", "extensions")):
+    for key in keys:
+        value = config.get(key)
+        if key == "port":
+            ok = valid_port(value)
+        elif key == "token":
+            ok = valid_token(value)
+        else:  # extensions は省ける
+            ok = key not in config or (
+                isinstance(value, list) and all(isinstance(e, str) for e in value))
+        if not ok:
+            raise broken(path, "%s の値が不正です" % key)
+
+
+def write_atomic(path, text, mode=None):
+    """一時ファイル (0600) に書いてから置き換える。mode は置き換える前に付ける権限。"""
+    path = os.path.realpath(path)  # シンボリック リンクは残し、リンク先を置き換える
+    fd, temp = tempfile.mkstemp(prefix=".rv-", dir=os.path.dirname(path))
+    try:
+        with open(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(temp, mode)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+# ---- --init ----
+
+def is_loose(path):
+    """自分のファイルの権限が、0600 より広いか (unix だけ)。"""
+    if WINDOWS:
+        return False
+    st = os.stat(path)
+    return st.st_uid == os.getuid() and bool(st.st_mode & 0o7777 & ~0o600)
+
+
+def is_interactive():
+    return all(s is not None and s.isatty() for s in (sys.stdin, sys.stdout))
+
+
+def ask(question):
+    try:
+        return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def skill_text(windows=WINDOWS, script=None):
+    command = command_words(windows, script)
+    if windows:
+        rules = ["%s(%s *)" % (tool, command) for tool in ("Bash", "PowerShell")]
+        allowed = "".join("\n  - '%s'" % r.replace("'", "''") for r in rules)
+    else:
+        allowed = " Bash(rv *)"
+    return SKILL_TEMPLATE.format(allowed=allowed, command=command)
+
+
+def install_skill(forced):
+    """SKILL を置く。--skill を指定したのに置けなかったときだけ False。"""
+    path = skill_path()
+    text = skill_text()
+    interactive = is_interactive()
+    try:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                old = f.read()
+        except FileNotFoundError:
+            old = None
+        if old == text:
+            say("SKILL は最新です: " + path)
+            return True
+        if old is not None:
+            if not interactive:
+                warn("内容の違う SKILL があるので、上書きしません: %s\n"
+                     "端末で %s --init を実行すると、上書きするか尋ねます" % (path, command_words()))
+                return not forced
+            if not ask("内容の違う SKILL があります。上書きしますか: " + path):
+                say("SKILL は変えていません")
+                return True
+        elif not forced:
+            if not interactive:
+                say("SKILL は置いていません。置くには %s --init --skill を実行してください" % command_words())
+                return True
+            if not ask("Claude Code の SKILL を置きますか: " + path):
+                say("SKILL は置いていません")
+                return True
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_atomic(path, text, 0o644)
+    except OSError as e:
+        raise Error("rv: SKILL を置けません: %s: %s" % (path, e.strerror))
+    say("SKILL を置きました: " + path)
+    return True
+
+
+def init(port, new_token, skill):
+    path = config_path()
+    old = load_config(path)
+    config = dict(old or {})
+    if port is not None:
+        config["port"] = port
+    config.setdefault("port", DEFAULT_PORT)
+    if new_token or "token" not in config:
+        config["token"] = secrets.token_hex(32)
+        _hidden.append(config["token"])
+    config.setdefault("extensions", list(DEFAULT_EXTENSIONS))
+    check_config(path, config)
+    # 中身が変わらなくても、ほかの利用者が読める権限は直す
+    loose = old is not None and is_loose(path)
+    if loose:
+        try:
+            os.chmod(path, 0o600)
+        except OSError as e:
+            raise Error("rv: %s の権限を変えられません: %s" % (path, e.strerror))
+        say("トークンを守るため、権限を 0600 にしました: %s" % path)
+    if config != old:
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            write_atomic(path, json.dumps(config, ensure_ascii=False, indent=2) + "\n")
+        except OSError as e:
+            raise Error("rv: %s を書けません: %s" % (path, e.strerror))
+    placed = install_skill(skill)
+
+    command = command_words()
+    state = "作りました" if old is None else "更新しました" if config != old else "変えていません"
+    say("\n設定を%s: %s (ポート %d)" % (state, path, config["port"]))
+    if old is not None and config != old:
+        say("rviewer で、MCP のリソースの「再接続」を押してください")
+    say("""
+次の手順:
+  rviewer で、種別が「MCP」のリソースを追加してください。このコンピューターが rviewer の
+  SSH 先なら、待ち受ける場所をリモートにして、接続先にこのコンピューターを指定します。
+
+Claude Code の設定 (rv は書き換えません):
+  許可を尋ねられないようにするには、permissions.allow に次を足します。
+    %s
+    %s
+  サンドボックスを使っているときは、sandbox.excludedCommands に次を足します。
+    %s""" % (json.dumps("Skill(rv)"), json.dumps("Bash(%s *)" % command, ensure_ascii=False),
+             json.dumps(command + " *", ensure_ascii=False)))
+    return 0 if placed else 1
+
+
+# ---- 開く ----
+
+def absolute_path(arg):
+    if WINDOWS:
+        # Windows 自体が `..` を字面で処理するので、abspath でよい (ドライブも補う)
+        path = os.path.abspath(arg)
+    else:
+        # abspath は `..` を字面で畳むので、リンクのフォルダを通ると別のファイルになる。
+        # `..` やリンクは残し、rviewer に解決させる。PWD ではなく実際の作業フォルダを使う。
+        path = arg if os.path.isabs(arg) else os.path.join(os.getcwd(), arg)
+    # ロケールに関係なく、名前のバイト列を UTF-8 として読む
+    return os.fsencode(path).decode("utf-8")
+
+
+def call_open_file(config, path):
+    """open_file を 1 回の POST で呼び、(開けたか, 結果の文章) を返す。"""
+    arguments = {"path": path}
+    if "extensions" in config:
+        arguments["extensions"] = config["extensions"]
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "open_file",
+        "arguments": arguments,
+        "_meta": {
+            "io.modelcontextprotocol/protocolVersion": PROTOCOL,
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "rv", "version": VERSION},
+        }}}).encode("ascii")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "Authorization": "Bearer " + config["token"],
+        "MCP-Protocol-Version": PROTOCOL,
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "open_file",
+    }
+    port = config["port"]
+    # http.client は、環境変数のプロキシを使わない
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)
+    try:
+        conn.request("POST", "/mcp", body, headers)
+        response = conn.getresponse()
+        status = response.status
+        data = response.read() if status == 200 else b""
+    except ConnectionRefusedError:
+        raise Fatal("rv: 接続できません (127.0.0.1:%d)。rviewer を起動し、MCP のリソースが"
+                    "待ち受け中かを確かめてください" % port)
+    except socket.timeout:
+        raise Error("rv: %d 秒待っても応答がありません。rviewer の画面を確かめてください: %s" % (TIMEOUT, path))
+    except OSError:
+        raise Error("rv: 通信が途中で切れました。rviewer の状態を確かめてください: %s" % path)
+    except http.client.HTTPException:
+        raise Error("rv: 応答が途中で切れたか、壊れています。rviewer の状態を確かめてください: %s" % path)
+    finally:
+        conn.close()
+
+    if status == 401:
+        raise Fatal("rv: 認証に失敗しました (401)。rviewer で MCP のリソースの「再接続」を押してください")
+    if status == 403:
+        raise Fatal("rv: 要求が拒否されました (403)。ポート %d を使っているのが rviewer かを確かめてください" % port)
+    if status != 200:
+        raise Error("rv: 要求に失敗しました (HTTP %d)。ポート %d を使っているのが rviewer かを確かめてください"
+                    % (status, port))
+    try:
+        message = json.loads(data.decode("utf-8"))
+        if "error" in message:
+            raise Error("rv: rviewer がエラーを返しました: %s" % message["error"]["message"])
+        result = message["result"]
+        text = "\n".join(c["text"] for c in result["content"] if c.get("type") == "text")
+        return not result.get("isError"), text
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Error("rv: 応答を解釈できません。ポート %d を使っているのが rviewer かを確かめてください" % port)
+
+
+def open_files(files):
+    path = config_path()
+    config = load_config(path)
+    if config is None:
+        raise Error("rv: 設定がありません: %s\n先に %s --init を実行してください" % (path, command_words()))
+    check_config(path, config)
+    failed = False
+    for arg in files:
+        try:
+            try:
+                target = absolute_path(arg)
+            except UnicodeError:
+                raise Error("rv: UTF-8 でないファイル名は開けません: %r" % arg)
+            except OSError as e:
+                raise Error("rv: 作業フォルダが分かりません: %s" % e.strerror)
+            ok, text = call_open_file(config, target)
+            say(text, sys.stdout if ok else sys.stderr)
+            failed = failed or not ok
+        except Fatal as e:
+            warn(str(e))
+            return 1
+        except Error as e:
+            warn(str(e))
+            failed = True
+    return 1 if failed else 0
+
+
+# ---- コマンド ライン ----
+
+class Usage(Exception):
+    pass
+
+
+def parse(argv):
+    files = []
+    options = {"init": False, "port": None, "new_token": False, "skill": False}
+    args = iter(argv)
+    for arg in args:
+        if arg == "--":
+            files.extend(args)
+        elif arg in ("-h", "--help"):
+            return "help", files, options
+        elif arg in ("-V", "--version"):
+            return "version", files, options
+        elif arg in ("--init", "--new-token", "--skill"):
+            options[arg[2:].replace("-", "_")] = True
+        elif arg == "--port" or arg.startswith("--port="):
+            value = arg[7:] if "=" in arg else next(args, "")
+            if not (value.isascii() and value.isdigit() and len(value) <= 5
+                    and valid_port(int(value))):
+                raise Usage("--port には 1 から 65535 の番号を指定してください")
+            options["port"] = int(value)
+        elif arg.startswith("-") and arg != "-":
+            raise Usage("知らないオプションです: " + arg)
+        else:
+            files.append(arg)
+    if options["init"]:
+        if files:
+            raise Usage("--init には、ファイルを指定できません")
+        return "init", files, options
+    if options["port"] is not None or options["new_token"] or options["skill"]:
+        raise Usage("--port、--new-token、--skill は、--init と一緒に指定してください")
+    if not files:
+        raise Usage("ファイルを指定してください")
+    if "" in files:
+        raise Usage("空のファイル名は指定できません")
+    return "open", files, options
+
+
+def main(argv):
+    # Windows の端末や LANG=C でも、日本語の出力で失敗しないようにする
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    try:
+        action, files, options = parse(argv)
+        if action == "help":
+            say(USAGE.rstrip("\n"))
+        elif action == "version":
+            say("rv " + VERSION)
+        elif action == "init":
+            return init(options["port"], options["new_token"], options["skill"])
+        else:
+            return open_files(files)
+        return 0
+    except Usage as e:
+        warn("rv: %s\n\n%s" % (e, USAGE.rstrip("\n")))
+        return 2
+    except Error as e:
+        warn(str(e))
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

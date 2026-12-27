@@ -605,6 +605,7 @@ mod tests {
             host: String::new(),
             port: String::new(),
             url: url.to_owned(),
+            mcp_place: None,
             id: "g".to_owned(),
         }
     }

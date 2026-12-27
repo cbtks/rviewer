@@ -1,4 +1,4 @@
-import { Palette } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { Pal, UiState } from "theme.slint";
 import { Tree, RowData } from "tree.slint";
 import { Dlg, DialogLayer } from "dialogs.slint";
@@ -49,6 +49,99 @@ component Tb inherits Rectangle {
         mouse-cursor: UiState.busy ? MouseCursor.wait : MouseCursor.default;
         clicked => {
             root.clicked();
+        }
+    }
+}
+
+// MCP のリソースの右側の表示 (rviewer-core の McpPanel を Rust が写す)。
+export struct McpInfo {
+    place: string,
+    state: string,
+    // 通信の失敗やエラー (状態と理由をエラーの色にする)
+    bad: bool,
+    reason: string,
+    port: string,
+    folder: string,
+    guide: string,
+}
+
+// 見出しと値を縦に並べる (右側が狭くても読めるように)。値は折り返す。
+component InfoRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Pal.fg;
+    spacing: 2px;
+    Text {
+        text: root.label;
+        color: Pal.hint-fg;
+    }
+    Text {
+        text: root.value;
+        color: root.value-color;
+        wrap: word-wrap;
+    }
+}
+
+// ファイル ツリーの場所に出す、MCP のリソースの状態。入りきらなければ縦にスクロールする。
+component McpView inherits Rectangle {
+    in property <McpInfo> info;
+    callback reconnect();
+    background: Pal.bg;
+    border-width: 1px;
+    border-color: Pal.border;
+    clip: true;
+
+    sv := ScrollView {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, body.preferred-height);
+
+        body := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: sv.visible-width;
+            alignment: start;
+            padding: 12px;
+            spacing: 10px;
+            InfoRow {
+                label: "状態";
+                value: root.info.state;
+                value-color: root.info.bad ? Pal.error-fg : Pal.fg;
+            }
+            if root.info.reason != "": InfoRow {
+                label: "理由";
+                value: root.info.reason;
+                value-color: root.info.bad ? Pal.error-fg : Pal.fg;
+            }
+            InfoRow {
+                label: "待ち受ける場所";
+                value: root.info.place;
+            }
+            if root.info.port != "": InfoRow {
+                label: "ポート";
+                value: root.info.port;
+            }
+            InfoRow {
+                label: "開いてよいフォルダ";
+                value: root.info.folder;
+            }
+            if root.info.guide != "": Text {
+                text: root.info.guide;
+                color: Pal.fg;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Tb {
+                    text: "再接続 (F5)";
+                    clicked => {
+                        root.reconnect();
+                    }
+                }
+            }
         }
     }
 }
@@ -121,6 +214,10 @@ export component MainWindow inherits Window {
         file-tree.show-context(x, y);
     }
 
+    // ---- MCP のリソースを選んでいる間は、ファイル ツリーの代わりに状態を出す ----
+    in property <bool> mcp-visible: false;
+    in property <McpInfo> mcp-info;
+
     // ---- 分割 ----
     in-out property <length> split-pos: 250px;
 
@@ -130,7 +227,7 @@ export component MainWindow inherits Window {
     in property <bool> busy <=> UiState.busy;
 
     // ---- ボタン列 ----
-    // 追加 / 編集 / 削除 / 上へ / 下へ (メニューと同じコマンドを Rust が実行する)
+    // 追加 / 編集 / 削除 / 上へ / 下へ / 再接続 (メニューと同じコマンドを Rust が実行する)
     callback button(string);
 
     // ---- キー ----
@@ -268,7 +365,22 @@ export component MainWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
-                    file-tree := Tree { }
+                    // file-tree は MainWindow の関数が参照するので `if` にせず、隠して上に重ねる
+                    Rectangle {
+                        file-tree := Tree {
+                            width: 100%;
+                            height: 100%;
+                            visible: !root.mcp-visible;
+                        }
+                        if root.mcp-visible: McpView {
+                            width: 100%;
+                            height: 100%;
+                            info: root.mcp-info;
+                            reconnect => {
+                                root.button("reconnect");
+                            }
+                        }
+                    }
                 }
             }
 

@@ -6,6 +6,7 @@
 //! - `files`: ファイル ツリー (遅延読み込みの目印の行、「(読めません)」、隠しファイル)。
 //! - `keys`: Slint に依存しないキーの型。
 //! - `job`: 別スレッドで実行する仕事 (`Job`) と、その実行が使う `Backend`。
+//! - `mcp`: MCP のリソースの状態の見せ方。
 //! - `app`: 全体の状態機械 `App`。入力 (`Input`) を受けて出力 (`Update`) を返す。
 
 pub mod app;
@@ -13,6 +14,7 @@ pub mod files;
 pub mod form;
 pub mod job;
 pub mod keys;
+pub mod mcp;
 pub mod resources;
 pub mod tree;
 
@@ -21,8 +23,9 @@ pub use app::{
     Update,
 };
 pub use form::{Check, ResourceForm, check as check_form, url_judgement};
-pub use job::{Backend, Job, JobId, JobOutput, JobResult, SystemBackend};
+pub use job::{Backend, Job, JobId, JobOutput, JobResult, OpenContext, SystemBackend};
 pub use keys::{Key, KeyCode};
+pub use mcp::{McpPanel, McpStatus};
 pub use resources::default_name;
 pub use tree::{Icon, Row, RowsChange};
 

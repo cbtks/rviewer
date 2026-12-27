@@ -37,6 +37,12 @@ const TEXT_EXTS: &[&str] = &[
     ".xml",
     ".xsd",
     ".xsl",
+    ".xslt",
+    ".sln",
+    ".csproj",
+    ".vbproj",
+    ".vcxproj",
+    ".code-workspace",
     ".html",
     ".htm",
     ".css",
@@ -74,6 +80,10 @@ const TEXT_EXTS: &[&str] = &[
     ".mm",
     ".scala",
     ".lua",
+    ".tcl",
+    ".tk",
+    ".groovy",
+    ".gvy",
     ".r",
     ".jl",
     ".dart",
@@ -144,7 +154,7 @@ const BINARY_EXTS: &[&str] = &[
 pub(crate) const SNIFF_LEN: usize = 8192;
 
 /// 小文字にした拡張子 (`.` 付き)。無ければ空。
-fn suffix_lower(name: &str) -> String {
+pub(crate) fn suffix_lower(name: &str) -> String {
     Path::new(name)
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
@@ -518,6 +528,8 @@ pub struct OpenOptions {
     pub markdown_html: String,
     /// Markdown の `<base>` にするフォルダ。ローカルのファイルのときだけ渡す (None なら `<base>` を置かない)。
     pub base_dir: Option<PathBuf>,
+    /// Markdown の HTML から手元のファイルを参照してよいか ([`RenderOptions::local_files`])。
+    pub markdown_local_files: bool,
 }
 
 impl Default for OpenOptions {
@@ -527,6 +539,7 @@ impl Default for OpenOptions {
             markdown_line_numbers: true,
             markdown_html: "safe".to_owned(),
             base_dir: None,
+            markdown_local_files: true,
         }
     }
 }
@@ -538,20 +551,34 @@ pub fn send_to_memo(
     path: &Path,
     template: &str,
 ) -> Result<OpenedWith, BackendError> {
+    if let Some(how) = send_to_editor(os, launcher, path, template)? {
+        return Ok(how);
+    }
+    launcher.open_associated(path)?;
+    Ok(OpenedWith::Associated)
+}
+
+/// テキストを、`memo_command` のコマンドか、メモ帳 (Windows) で開く。関連付けられたアプリには回さない
+/// (スクリプトが実行されうる)。Linux でコマンドが無ければ、何も起動せずに None。
+pub fn send_to_editor(
+    os: Os,
+    launcher: &dyn Launcher,
+    path: &Path,
+    template: &str,
+) -> Result<Option<OpenedWith>, BackendError> {
     let cmd = build_memo_command(os, template, path)?;
     if launcher.command_exists(&cmd[0]) {
         launcher.spawn(&cmd)?;
-        return Ok(OpenedWith::Memo(cmd[0].clone()));
+        return Ok(Some(OpenedWith::Memo(cmd[0].clone())));
     }
     if os == Os::Windows {
         launcher.spawn(&[
             "notepad.exe".to_owned(),
             path.to_string_lossy().into_owned(),
         ])?;
-        return Ok(OpenedWith::Notepad);
+        return Ok(Some(OpenedWith::Notepad));
     }
-    launcher.open_associated(path)?;
-    Ok(OpenedWith::Associated)
+    Ok(None)
 }
 
 /// サーバー上の場所 (`/ssh:...`) を `memo_command` のコマンドに渡す。コマンドは xmemo であること
@@ -588,6 +615,7 @@ pub fn open_markdown(
         line_numbers: options.markdown_line_numbers,
         html_mode: HtmlMode::normalize(&options.markdown_html),
         nonce: None,
+        local_files: options.markdown_local_files,
     };
     let doc = preview::render_html(
         &decode_text(&data),

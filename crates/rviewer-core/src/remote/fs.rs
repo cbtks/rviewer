@@ -1,5 +1,5 @@
 //! (コピー元: rmemo の crates/memo-core/src/remote/fs.rs、コミット 161e005241cbf22e742b22aa837f6badd936e476700eb8b8b45ae914ec2fcf07。読み取りの部分 (`stat`、`home`、`listdir`、
-//! `read_bytes`) だけを残し、書き込み、`atomic_write`、Document、実パスは削った。`special` と `read_head` を足した。)
+//! `read_bytes`) だけを残し、書き込み、`atomic_write`、Document、実パスは削った。`special`、`read_head`、`realpath` を足した。)
 //!
 //! リモートのファイルの一覧と読み取り。すべて [`RemoteManager::call`] の上で動く
 //! (切断のときの張り直し、応答の時間切れ、エラーの対応はそちら)。失敗は [`RemoteError`]。
@@ -15,6 +15,7 @@ use super::{CallError, Conn, MAX_READ_BYTES, RemoteError, RemoteLocation, Remote
 
 const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o040000;
+const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
 const S_IFIFO: u32 = 0o010000;
 const S_IFCHR: u32 = 0o020000;
@@ -45,6 +46,11 @@ pub struct RemoteStat {
 }
 
 impl RemoteStat {
+    /// ふつうのファイルか (ディレクトリ、FIFO、ソケット、デバイスでない)。
+    pub fn is_regular(&self) -> bool {
+        self.mode & S_IFMT == S_IFREG
+    }
+
     fn of(a: &FileAttributes) -> Self {
         RemoteStat {
             size: a.size.unwrap_or(0),
@@ -100,6 +106,15 @@ pub async fn stat(mgr: &RemoteManager, loc: &RemoteLocation) -> Result<RemoteSta
     mgr.call(loc, "stat", |c| {
         let path = loc.path.clone();
         async move { Ok(RemoteStat::of(&c.sftp.metadata(path).await?)) }
+    })
+    .await
+}
+
+/// `loc.path` を、リンクを解決した絶対パスにする (SFTP の realpath)。
+pub async fn realpath(mgr: &RemoteManager, loc: &RemoteLocation) -> Result<String, RemoteError> {
+    mgr.call(loc, "realpath", |c| {
+        let path = loc.path.clone();
+        async move { Ok(c.sftp.canonicalize(path).await?.to_string()) }
     })
     .await
 }

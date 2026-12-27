@@ -1,6 +1,6 @@
 // 16x16 の自前描画のアイコン (xviewer の `_make_icon` と同じ図形と色)。
 // アイコンの色は xviewer の固定色で、配色 (`Pal`) には無い。明暗で変えない。
-// kind: 0 なし、1 folder、2 file、3 markdown、4 branch、5 repo、6 remote、7 special
+// kind: 0 なし、1 folder、2 file、3 markdown、4 branch、5 repo、6 remote、7 special、8 mcp
 export component TreeIcon inherits Rectangle {
     in property <int> kind;
     width: 16px;
@@ -44,5 +44,13 @@ export component TreeIcon inherits Rectangle {
     }
     if root.kind == 7 : Rectangle {
         Rectangle { x: 3px; y: 3px; width: 10px; height: 10px; background: #999999; }
+    }
+    // MCP はプラグの形
+    if root.kind == 8 : Rectangle {
+        Rectangle { x: 5px; y: 1px; width: 2px; height: 4px; background: #7a5fc0; }
+        Rectangle { x: 9px; y: 1px; width: 2px; height: 4px; background: #7a5fc0; }
+        Rectangle { x: 3px; y: 5px; width: 10px; height: 6px; background: #7a5fc0; }
+        Rectangle { x: 5px; y: 11px; width: 6px; height: 2px; background: #7a5fc0; }
+        Rectangle { x: 7px; y: 13px; width: 2px; height: 2px; background: #7a5fc0; }
     }
 }

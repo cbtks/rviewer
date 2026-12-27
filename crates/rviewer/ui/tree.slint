@@ -141,7 +141,8 @@ export component Tree inherits Rectangle {
                         color: row.dummy ? Pal.hint-fg : Pal.fg;
                     }
                     if root.show-secondary: Text {
-                        width: root.secondary-w;
+                        // 長い文言 (MCP の状態) は欄を広げて出す。狭くなるのは名前の欄
+                        width: max(root.secondary-w, self.preferred-width);
                         text: row.secondary;
                         vertical-alignment: center;
                         overflow: elide;

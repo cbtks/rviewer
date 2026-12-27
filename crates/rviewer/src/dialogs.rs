@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use rviewer_core::config::{Resource, ResourceType};
+use rviewer_core::config::{McpPlace, Resource, ResourceType};
 use rviewer_core::model::{AskId, Request, ResourceForm, url_judgement};
 use slint::ComponentHandle;
 
@@ -78,6 +78,7 @@ fn kind_index(k: ResourceType) -> i32 {
         ResourceType::Local => 0,
         ResourceType::Ssh => 1,
         ResourceType::Git => 2,
+        ResourceType::Mcp => 3,
     }
 }
 
@@ -85,6 +86,7 @@ pub fn index_kind(i: i32) -> ResourceType {
     match i {
         1 => ResourceType::Ssh,
         2 => ResourceType::Git,
+        3 => ResourceType::Mcp,
         _ => ResourceType::Local,
     }
 }
@@ -100,6 +102,12 @@ pub fn read_form(ui: &MainWindow) -> ResourceForm {
         port: d.get_f_port().into(),
         rpath: d.get_f_rpath().into(),
         url: d.get_f_url().into(),
+        mcp_place: if d.get_f_mcp_ssh() {
+            McpPlace::Ssh
+        } else {
+            McpPlace::Local
+        },
+        mcp_path: d.get_f_mcp_path().into(),
     }
 }
 
@@ -111,6 +119,8 @@ fn set_form(d: &Dlg<'_>, f: &ResourceForm) {
     d.set_f_port(f.port.as_str().into());
     d.set_f_rpath(f.rpath.as_str().into());
     d.set_f_url(f.url.as_str().into());
+    d.set_f_mcp_ssh(f.mcp_place == McpPlace::Ssh);
+    d.set_f_mcp_path(f.mcp_path.as_str().into());
     d.set_f_error("".into());
     d.set_f_info(url_judgement(&f.url).into());
     d.set_sub_message("".into());
