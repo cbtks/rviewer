@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::open::{Outcome, open};
+use super::open::{Outcome, ZONE_INTERNET, open, zone_path};
 use super::policy::{self, PathStyle, Route};
 use crate::config::{McpPlace, Resource, ResourceType};
 use crate::model::{OpenContext, SystemBackend};
@@ -421,6 +421,48 @@ fn office_copies_are_versioned() {
         assert_eq!(second.parent(), first.parent());
         assert!(first.starts_with(&f.cache));
     }
+}
+
+// Windows の実機では、代替データ ストリームに書けることも確かめる
+#[test]
+fn macro_capable_copies_are_marked_on_windows() {
+    for os in BOTH {
+        let f = Fixture::remote(os, false, false);
+        for (name, macros) in [
+            ("a.xls", true),
+            ("B.DOC", true),
+            ("c.ods", true),
+            ("d.xlsx", false),
+            ("e.pdf", false),
+        ] {
+            f.write(name, b"\xd0\xcf\x11\xe0\0\0");
+            // 2 回目は、印の付いた同じ写しを開く
+            let mut opened = Vec::new();
+            for _ in 0..2 {
+                f.open(name);
+                let Call::Associated(p) = f.one() else {
+                    panic!("{name}")
+                };
+                let zone = fs::read_to_string(zone_path(&p)).ok();
+                let want = (macros && os == Os::Windows).then_some(ZONE_INTERNET);
+                assert_eq!(zone.as_deref(), want, "{os:?} {name}");
+                assert_eq!(fs::read(&p).unwrap(), b"\xd0\xcf\x11\xe0\0\0");
+                opened.push(p);
+            }
+            assert_eq!(opened[0], opened[1]);
+        }
+    }
+}
+
+#[test]
+fn local_files_are_never_marked() {
+    let f = Fixture::local(false);
+    f.write("a.xls", b"\xd0\xcf\x11\xe0\0\0");
+    f.open("a.xls");
+    let Call::Associated(p) = f.one() else {
+        panic!()
+    };
+    assert!(fs::read(zone_path(&p)).is_err());
 }
 
 #[test]

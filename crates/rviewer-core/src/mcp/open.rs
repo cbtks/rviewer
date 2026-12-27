@@ -302,6 +302,34 @@ fn open_associated(
     if verify_text && opener::looks_like_text(&head) {
         return edit(ctx, &path, options);
     }
+    if ctx.os == Os::Windows
+        && matches!(source, Source::Remote { .. })
+        && path
+            .file_name()
+            .is_some_and(|n| policy::is_macro_capable(&n.to_string_lossy()))
+    {
+        mark_from_internet(&path)
+            .map_err(|e| BackendError(format!("写しに印を付けられません: {e}")))?;
+    }
     ctx.launcher.open_associated(&path)?;
     Ok(OpenedWith::Associated)
+}
+
+/// Windows の「インターネットから」の印 (Mark of the Web)。
+pub(super) const ZONE_INTERNET: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/// 印を置く場所。Windows では、ファイル `path` に付く別のデータ (代替データ ストリーム) になる。
+pub(super) fn zone_path(path: &Path) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(":Zone.Identifier");
+    p.into()
+}
+
+fn mark_from_internet(path: &Path) -> io::Result<()> {
+    let zone = zone_path(path);
+    // 付いていれば書き直さない (同じ写しを、アプリが開いていることがある)。
+    if fs::read(&zone).is_ok_and(|b| b == ZONE_INTERNET.as_bytes()) {
+        return Ok(());
+    }
+    fs::write(&zone, ZONE_INTERNET)
 }

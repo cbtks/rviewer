@@ -20,6 +20,14 @@ pub const DEFAULT_EXTENSIONS: &[&str] = &[
     ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".mpg", ".mpeg",
 ];
 
+/// マクロを含められるのに、拡張子では見分けられない文書 (旧形式の Office と ODF)。
+/// Windows で SSH 先から取り寄せた写しに「インターネットから」の印を付け、マクロを Office に止めさせる。
+const MACRO_CAPABLE: &[&str] = &[
+    ".xls", ".doc", ".ppt", // ODF
+    ".odt", ".ods", ".odp", ".odg", ".odf", ".ott", ".ots", ".otp", ".otg", ".fodt", ".fods",
+    ".fodp", ".fodg",
+];
+
 /// `extensions` の件数の上限。
 const MAX_EXTENSIONS: usize = 256;
 /// 拡張子 1 つの長さの上限 (`.` を含む)。
@@ -390,6 +398,12 @@ pub fn normalize_extensions(raw: Option<&[String]>) -> Vec<String> {
         })
         .take(MAX_EXTENSIONS)
         .collect()
+}
+
+/// [`MACRO_CAPABLE`] の文書か。
+pub fn is_macro_capable(name: &str) -> bool {
+    let name = name.to_lowercase();
+    MACRO_CAPABLE.iter().any(|e| name.ends_with(e))
 }
 
 /// いつでも断る種類の名前か (テキストとして知っている名前は、[`route`] が先に扱う)。
