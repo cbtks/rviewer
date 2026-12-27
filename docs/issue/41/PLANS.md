@@ -410,7 +410,7 @@ Markdown とテキストは、今の取り寄せのまま。
 - 依存: S15 (ブランチを実機で取り込むため、マージの前に行う)
 - 作業: 自分でビルドした版を、`RVIEWER_DIR` を一時フォルダに向けて起動し、主なユースケースを確かめる
   1. Linux に `tools/rv/rv` を写して `rv --init` を実行し、Windows の rviewer にリモートの MCP を追加する。`ssh -R` は使わない (Linux の側では `RVIEWER_DIR` を使わない)
-  2. Linux の Claude Code から頼み、Markdown はブラウザ、テキストは xmemo、`.xlsx` は Excel で開く
+  2. Linux の Claude Code から頼み、Markdown はブラウザ、テキストは xmemo、`.xlsx` は Excel で開く。`.xls` も開き、写しに「インターネットから」の印が付いている (プロパティの「セキュリティ」)
   3. Excel で開いたまま、Claude Code に作り直させてもう一度頼み、新しい内容が開く
   4. スリープからの復帰と、ネットワークの切断の後、rviewer を起動し直さずに使える
   5. rviewer を最小化していても開く
