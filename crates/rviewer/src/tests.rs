@@ -1766,7 +1766,8 @@ fn mcp_add_dialog_local_and_edit_keeps_fields() {
     t.pump();
     let json = t.config_json();
     assert!(json.contains("\"mcp_place\": \"local\""), "{json}");
-    assert!(json.contains(&dir), "{json}");
+    // JSON では、Windows のパスの `\` が `\\` になる
+    assert!(json.contains(&dir.replace('\\', "\\\\")), "{json}");
     assert_eq!(t.res_texts(), ["renamed"]);
 }
 
