@@ -30,14 +30,12 @@ use crate::remote::forward::open_forward;
 /// [`McpService::stop`] が、ポートが空くのを待つ時間の上限。
 const STOP_WAIT: Duration = Duration::from_secs(3);
 
-const NO_CONFIG: &str = "rv の設定 (rv.json) がありません。Claude Code が動くコンピューターで rv --init を実行してください";
-
 /// リソースの待ち受けの状態。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpState {
     /// 接続中 (開始か、切れた後の張り直しの途中)。
     Connecting,
-    /// 準備待ち: `rv.json` が無い。張り直しを続ける。
+    /// 準備待ち: `rv.json` が無い。`reason` に探した場所を入れる。張り直しを続ける。
     Waiting { reason: String },
     /// 待ち受け中。
     Listening { port: u16 },
@@ -536,8 +534,8 @@ where
 
 fn config_failure(e: RvError) -> End {
     match e {
-        RvError::Missing => End::Retry(McpState::Waiting {
-            reason: NO_CONFIG.to_owned(),
+        RvError::Missing(place) => End::Retry(McpState::Waiting {
+            reason: format!("rv の設定がありません: {place}"),
         }),
         RvError::Invalid(reason) => End::Retry(McpState::Disconnected { reason, port: None }),
         RvError::Interaction(i) => End::Halt(McpState::NeedsAction(i)),

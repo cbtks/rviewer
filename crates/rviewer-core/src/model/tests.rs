@@ -1941,9 +1941,11 @@ fn state_changes_update_row_and_panel_but_not_status() {
 
     let cases = [
         (
-            McpState::Waiting { reason: "x".into() },
+            McpState::Waiting {
+                reason: "rv の設定がありません: /d/rv.json".into(),
+            },
             "準備待ち",
-            "rv.json",
+            "/d/rv.json",
             None,
             "rv --init",
         ),

@@ -75,8 +75,11 @@ pub(super) fn panel(res: &Resource, state: Option<&McpState>) -> McpPanel {
         _ => None,
     };
     let reason = match state {
-        Some(McpState::Waiting { .. }) => "rv の設定 (rv.json) がありません".to_owned(),
-        Some(McpState::Disconnected { reason, .. } | McpState::Error { reason }) => reason.clone(),
+        Some(
+            McpState::Waiting { reason }
+            | McpState::Disconnected { reason, .. }
+            | McpState::Error { reason },
+        ) => reason.clone(),
         Some(McpState::NeedsAction(Interaction::NeedPassword { .. })) => {
             "パスワードの入力が必要です".to_owned()
         }

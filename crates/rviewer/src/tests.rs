@@ -2147,7 +2147,7 @@ fn mcp_snapshots(dir: &Path) {
         t.mcp_state(
             &ids[1],
             McpState::Waiting {
-                reason: String::new(),
+                reason: "rv の設定がありません: 接続先の ~/.config/rviewer/rv.json".into(),
             },
         );
         shot("panel-waiting");

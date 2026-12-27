@@ -693,7 +693,8 @@ fn waits_for_a_config_and_explains_a_broken_one() {
     let McpState::Waiting { reason } = f.events.state() else {
         panic!("準備待ちでない");
     };
-    assert!(reason.contains("rv --init"), "{reason}");
+    // 探した場所が分かる (rv --init が書いた場所と見比べられる)
+    assert!(reason.contains(&f.config.display().to_string()), "{reason}");
     fs::write(&f.config, format!("{{\"token\": \"{TOKEN}\", ")).unwrap();
     let McpState::Disconnected { reason, port: None } = f.events.state() else {
         panic!("切断でない");

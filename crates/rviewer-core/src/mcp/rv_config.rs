@@ -57,8 +57,8 @@ pub struct RvConfig {
 /// 読めなかった理由。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RvError {
-    /// ファイルが無い。
-    Missing,
+    /// ファイルが無い。探した場所。
+    Missing(String),
     /// 読めたが使えない。利用者がファイルを直せば通る。
     Invalid(String),
     /// パスワードの入力か、ホスト鍵の確認が要る。
@@ -112,7 +112,7 @@ fn read_local(ctx: &OpenContext) -> Result<Vec<u8>, RvError> {
     let path = osdep::rv_config_path(ctx.os, &ctx.env);
     let failed = |e: io::Error| {
         if e.kind() == io::ErrorKind::NotFound {
-            RvError::Missing
+            RvError::Missing(path.display().to_string())
         } else {
             RvError::Read {
                 message: format!("読めません: {}: {e}", path.display()),
@@ -183,7 +183,7 @@ fn read_remote(ctx: &OpenContext, res: &Resource) -> Result<Vec<u8>, RvError> {
         })?;
     match result {
         Ok(Some(data)) => Ok(data),
-        Ok(None) => Err(RvError::Missing),
+        Ok(None) => Err(RvError::Missing(format!("接続先の ~/{REMOTE_PATH}"))),
         Err(Failure::Interaction(i)) => Err(RvError::Interaction(i)),
         Err(Failure::Backend(e)) => Err(RvError::Read {
             message: format!("rv.json を読めません: {e}"),

@@ -489,6 +489,7 @@ Markdown とテキストは、今の取り寄せのまま。
 - 2026-12-27 S14 完了。利用者が Ubuntu の実機で確かめた。1、2、3、5 は期待どおり。4 は、`permissions.allow` に `rv` の項目が無い状態でも許可を求められなかった (SKILL の `allowed-tools` か、Claude Code の権限のモードによると見られるが、どちらかは確かめていない)。設定を足した後の比較はしていない。README の許可の案内は「尋ねられないようにするには」という書き方なので、そのまま残す
 - 2026-12-27 S11: 完了。旧形式の Office と ODF は、利用者の決定で、Windows で SSH 先から取り寄せた写しに Mark of the Web (`ZoneId=3`) を付けて開く (`mcp::open` の `mark_from_internet`)。付けられなければ開かない。`.xlsx` などと「ローカル」のファイルには付けない。テスト全件 (81 + 532 件、`rv` 28 件)、lint、`make check-windows` が通った。実際の代替データ ストリームへの書き込みは S15 の CI (Windows)、Office の動きは S16 で確かめる
 - 2026-12-27 S15: 完了。https://github.com/cbtks/rviewer/pull/42 を作った。最初の CI は Windows で 1 件失敗した (テストが、JSON の中で `\` が `\\` になるのを考えていなかった)。直した後は、Ubuntu、Windows、`msix` のすべてが通った。Windows で、写しに Mark of the Web が付くことも確かめた (代替データ ストリームの読み書きのテスト)。`msix` の成果物のライセンスの一覧で、著作権者の欄が空のものは `about.hbs` で補っている `windows-*` と Slint のライブラリだけ
+- 2026-12-27 S16 (途中): 利用者が Windows 11 の実機で、SSH 経由の表示 (Markdown、テキスト、`.xlsx`)、Excel で開いたままの作り直し、最小化、スリープと切断からの復帰、起動時の動き (ファイアウォールの警告なし) を確かめた。`.xls` はファイルが無いので省いた (印が付くことは CI で確認済み)。ローカルの MCP は「準備待ち」のままだった。原因は、`rv --init` を実行した PowerShell に `RVIEWER_DIR` が無く、rviewer と別の場所に `rv.json` を作ったこと。画面から分からなかったので、「準備待ち」の理由に、探した場所を出すようにした。残り: ローカルの MCP のやり直しと、MSIX 版。Microsoft Store 版の Python は AppData への書き込みを専用の写しに振り替えるので (Python の公式文書)、`rv.json` が rviewer から見えない見込み。実機では確かめていない (利用者の Python は、振り替えの無いことを確かめた)
 
 ## 改訂履歴
 
