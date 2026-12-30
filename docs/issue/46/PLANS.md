@@ -1,6 +1,6 @@
 # issue #46: MCP のリソースを追加したときに、rv の配置と rv --init を自動で行う
 
-- 状態: 実行中 (承認 2026-12-30) <!-- レビュー待ち | 承認済み (YYYY-MM-DD) | 実行中 | 完了 (YYYY-MM-DD) | 中止 -->
+- 状態: 完了 (2026-12-31)
 - issue: https://github.com/cbtks/rviewer/issues/46
 - ブランチ: `feature/issue46-rv-setup`
 - 作成: 2026-12-30
@@ -162,7 +162,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - Claude Code の設定 (`permissions.allow` など) の書き換え: #41 の方針のまま。
 - SSH 先が Windows の場合: 今の MCP も、接続先の `~/.config/rviewer/rv.json` だけを見る。
 - ProxyCommand を使う接続先: 待ち受けが対応していない。
-- rviewer を新しくしたときの、`rv` の自動の更新: 起動時に書き込むことになる (Q2)。
+- rviewer を新しくしたときの、`rv` の自動の更新: 起動時に書き込むことになる (Q2)。#49 で扱う。
 - ヘルプの内容: #47 で行う。
 - ダイアログの OK が隠れる問題 (#43) の修正: 別の issue がある。悪くしないことだけを確かめる。
 
@@ -280,7 +280,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - ⏸ 利用者確認: push と PR 作成の前に、コミットの一覧と PR の本文の案の承認。実機での結果
 - 完了条件: PR の URL を記録し、CI が通った。issue の「完了の条件」を 1 つずつ確かめた
 
-### S12. 後始末  [~] 実行中
+### S12. 後始末  [x] 完了
 - 担当: メイン
 - 依存: S11
 - 作業: 非スコープの項目と、作業中に見つけた別件を起票するか確認する
@@ -328,6 +328,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 2026-12-30 S11: PR #48 (https://github.com/cbtks/rviewer/pull/48) を作った。CI は 3 つとも通った (Windows は rviewer 82 件、rviewer-core 532 件、`rv` 43 件のうち 10 件は飛ばす)。Windows 11 の実機での確認を利用者に依頼した
 - 2026-12-30 S9: 利用者が Ubuntu で確かめ、問題なしとの回答を得た (依頼したのは、隔離した環境でのローカルの追加で、何も無い状態、別の `rv` がある状態、Python が見つからない状態の 3 つ)
 - 2026-12-31 S11: 利用者が Windows 11 で確かめ、問題なしとの回答を得た (CI の MSIX から取り出した exe で、ローカルと SSH 先の追加、それぞれの Claude Code から開くこと)。パッケージ版での確認は、今は実施できないとのことで省いた。パッケージから起動した Python の書き込み先は S2 の試作で確かめてあるが、パッケージ版の rviewer での通しの確認は残っている
+- 2026-12-31 S12: 置いた `rv` と SKILL の更新を #49 に起票した。#45 に、パッケージ版での通しの確認を足し、審査向けの注記の項目を今回の変更に合わせた
 
 ## 改訂履歴
 
