@@ -260,7 +260,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - ⏸ 利用者確認: 画面の見え方と文言
 - 完了条件: 結果を進捗ログに書いた
 
-### S10. ドキュメント  [ ] 未着手
+### S10. ドキュメント  [x] 完了
 - 担当: general-purpose
 - 依存: S9
 - 対象と作業:
@@ -322,6 +322,8 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - 直した: Windows で環境変数の名前が `Path` だと落ちるテスト。Python が 3.9 より古いときの理由の文字化け (UTF-8 で書く)
   - 採らない: 切断の後の準備のやり直しで「準備中」を出すこと。つながらない間、「切断」と交互に出てちらつく。「接続中」も同じ扱い
   - S10 で行う: `PRIVACY.md`、`CLAUDE.md`、`README.md`、`STORE.md` の更新
+- 2026-12-30 S9: 隔離した環境で起動するスクリプトを用意し、利用者に画面の確認を依頼した (結果待ち)
+- 2026-12-30 S10: `README.md`、`PRIVACY.md`、`STORE.md`、`CLAUDE.md` を更新した。`rv` のテスト 43 件と cargo のテスト全件が通った。`SKILL_TEMPLATE` を変えた版では、前の版の SKILL が「内容の違う SKILL」になり、準備が失敗と出る (README に書いた)
 
 ## 改訂履歴
 

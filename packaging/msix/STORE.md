@@ -35,9 +35,9 @@ rviewer は、ローカルのフォルダ、SSH で接続するリモートの�
 
 ファイルはダブルクリックで開きます。Markdown は HTML に変換して既定のブラウザで、テキストは設定したコマンド (見つからなければメモ帳) で、そのほかのファイルは関連付けられたアプリで開きます。
 
-「MCP」を登録すると、このコンピューターや SSH 先の Claude Code に頼んで、ファイルを画面に開けます。使うには、GitHub で公開しているコマンド rv (Python 3.9 以上が必要) を Claude Code が動くコンピューターに置きます。
+「MCP」を登録すると、このコンピューターや SSH 先の Claude Code に頼んで、ファイルを画面に開けます。登録すると、rviewer が Claude Code が動くコンピューターに、コマンド rv、その設定、Claude Code 向けの説明 (SKILL) を置きます。そのコンピューターには Python 3.9 以上が必要です。
 
-rviewer は閲覧用で、rviewer が元のファイルを変更することはありません。SSH や git のファイルは、手元に写しを取り寄せて開きます。ただし、SSH のテキストは、対応した版の xmemo (別のアプリ) があれば、サーバーのファイルを xmemo で直接開いて編集できます。
+rviewer は閲覧用で、rviewer が表示するファイルを変更することはありません。SSH や git のファイルは、手元に写しを取り寄せて開きます。ただし、SSH のテキストは、対応した版の xmemo (別のアプリ) があれば、サーバーのファイルを xmemo で直接開いて編集できます。
 
 ■ 必要なもの
 ・git リポジトリを見るには、git コマンド (Git for Windows など) を別に入れてください。
@@ -113,9 +113,9 @@ Register the places you want to look at. The list appears on the left, and the f
 
 Double-click a file to open it. Markdown files are converted to HTML and opened in your default browser. Text files are opened with the command you set (or Notepad if it is not found). Other files are opened with their associated apps.
 
-If you register an "MCP" resource, you can ask Claude Code, on this computer or on an SSH host, to open a file on your screen. This requires the rv command, available on GitHub (Python 3.9 or later), on the computer where Claude Code runs.
+If you register an "MCP" resource, you can ask Claude Code, on this computer or on an SSH host, to open a file on your screen. When you register it, rviewer places the rv command, its settings, and instructions for Claude Code (a skill) on the computer where Claude Code runs. Python 3.9 or later is required on that computer.
 
-rviewer is for viewing and does not change the original files itself. Files on SSH hosts and in git repositories are opened from a local copy. However, if you have a supported version of xmemo (a separate app), text files on SSH hosts are opened directly on the server, and you can edit them in xmemo.
+rviewer is for viewing and does not itself change the files you view. Files on SSH hosts and in git repositories are opened from a local copy. However, if you have a supported version of xmemo (a separate app), text files on SSH hosts are opened directly on the server, and you can edit them in xmemo.
 
 Requirements
 - To view git repositories, install the git command (for example, Git for Windows) separately.

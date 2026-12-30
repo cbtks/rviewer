@@ -31,7 +31,8 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - 手動で試すときも `RVIEWER_DIR=$(mktemp -d) cargo run -p rviewer --` のように隔離する。X11 (`env -u WAYLAND_DISPLAY`) で起動すれば、`xprop` で WM_CLASS を見たり、窓に `WM_DELETE_WINDOW` を送って終了時の保存を確かめたりできる。
 - SSH のテストは `~/.ssh` と本物の ssh-agent に触れない。`Env` の `home` を一時ディレクトリにし、`SSH_AUTH_SOCK` を持たせず、エージェントを使わない設定にする。接続先は `remote::testkit` (rmemo から写した、同じプロセスで動くループバックの SSH / SFTP サーバー。feature `testkit`) だけ。手動で SSH を試すときも、利用者の了承が無ければ、一時ディレクトリを `HOME` にする。
 - git のテストは、一時ディレクトリに作ったリポジトリを `file://` で使う。ネットワークに触れない。
-- `rv` は `~/.claude` (SKILL) と `rv.json` を書く。テストや手動の確認では、`HOME`、`RVIEWER_DIR`、`CLAUDE_CONFIG_DIR` を一時ディレクトリに向ける。
+- `rv` は `~/.claude` (SKILL) と `rv.json` を書く。`rv --install` は `~/.local/bin/rv` も書く。テストや手動の確認では、`HOME`、`RVIEWER_DIR`、`CLAUDE_CONFIG_DIR` を一時ディレクトリに向ける。
+- rviewer で MCP のリソースを追加すると `rv --install` が動く。手動で MCP を試すときは、`RVIEWER_DIR` だけでは足りないので、`HOME` (Windows は `USERPROFILE`) と `CLAUDE_CONFIG_DIR` も一時ディレクトリにする。準備を通すテストは、`Env` の `home` を一時ディレクトリにする。SSH は testkit の `ExecMode` で応える。
 - 環境変数: `RVIEWER_DIR` (設定の場所)、`RVIEWER_DEBUG=1` (詳しい記録を `error.log` に書く。場所は Linux が `~/.local/share/rviewer/error.log`、Windows が `%LOCALAPPDATA%\rviewer\error.log`。`RVIEWER_DIR` があればその下の `data`)、`RVIEWER_SSH=openssh` (SSH を `ssh` コマンド版 `SshCmdView` にする。既定はライブラリ版 `SshLibView` で、`~/.ssh/config` に ProxyCommand があるホストだけ `ssh` コマンド版)、`SLINT_BACKEND=winit-software` (Slint の環境変数。OpenGL を使わずに描く。窓の中が黒い、白いときの回避策)。
 
 ## 流儀
@@ -63,12 +64,14 @@ xviewer の「守ること」を Rust に置き換えたもの。
 - **利用者の操作が要る失敗 (パスワード、未知のホスト鍵) は、専用のエラーで返す。** UI が尋ねてから同じ処理をやり直す。それ以外の失敗は日本語のメッセージを持つエラーにする。
 - **外部コマンドに端末で入力させない。** ssh は `BatchMode=yes`、git は `GIT_TERMINAL_PROMPT=0`。Windows ではコンソール窓を出さないよう `CREATE_NO_WINDOW` を付ける (`proc::run`)。
 - **ホスト鍵は rviewer 専用の `known_hosts` (設定ディレクトリ) にだけ書く。** `~/.ssh/known_hosts` は書き換えない。パスワードはメモリ上にだけ持ち、保存しない。
+- **MCP の準備で SSH 先で実行するのは、`mcp::setup` の固定の 1 行だけ。** 利用者の入力や設定の値をコマンドに混ぜない。`rv` の中身は標準入力で渡す。
+- **MCP の準備で置くのは、`rv`、`rv.json`、SKILL だけ。** 起動時には置かない (利用者が消したものを戻さないため)。`PATH` と Claude Code の設定は変えない。
 - **MCP から開くものは、必ず `mcp::policy` を通す (`mcp::open`)。** 頼む側 (`extensions` を含む) は信用しない。`DENIED` は `extensions` より優先する。
 - **MCP のトークンは、記録にも画面にも出さない。** rviewer はメモリ上にだけ持つ。
 - **`policy::DEFAULT_EXTENSIONS` と `rv` の `DEFAULT_EXTENSIONS` は、順序も含めて同じにする** (`test_rv.py` が確かめる)。
 - git は作業ツリーを作らない。キャッシュに `--bare --filter=blob:none` の clone を置く。git は `git` コマンドを `std::process::Command` で呼ぶ。
 - **Markdown の HTML で実行してよい script は、rviewer が head に置く nonce 付きのもの (mermaid.js と、初期化と図の拡大表示の `MERMAID_JS`) だけ。** CSP の `script-src` は nonce で絞る。body の後に script を置かない。CSP と `<meta` / `<base` の置き換えを外すのは設定が `raw` のときだけ。
-- リモートのファイルはキャッシュに元の名前で取り寄せてから開く。閲覧用で、書き戻しはしない。例外: SSH のテキストは、`/ssh:` に対応した xmemo には、取り寄せずに場所だけを渡す (読み書きは xmemo が行う。`docs/issue/37/PLANS.md`)。
+- リモートのファイルはキャッシュに元の名前で取り寄せてから開く。閲覧用で、書き戻しはしない。例外: SSH のテキストは、`/ssh:` に対応した xmemo には、取り寄せずに場所だけを渡す (読み書きは xmemo が行う。`docs/issue/37/PLANS.md`)。このほかに rviewer が手元や SSH 先に置くのは、MCP の準備のファイルだけ (`docs/issue/46/PLANS.md`)。
 - 色は `appearance::palette()` の配色の表から引き、直接書かない。
 
 ## crate の構成
@@ -80,7 +83,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | モジュール | 内容 | 状態 |
 |---|---|---|
 | `osdep` | OS ごとの違い (設定 `config_dir`、キャッシュ `cache_dir`、データ `data_dir` の場所、`~/.ssh`、URL を開く) と、`rv` の設定の場所 `rv_config_path` (`RVIEWER_DIR` があればその直下。無ければ Windows は実際の `%APPDATA%\rviewer` で、パッケージでも振り替え先にしない。Linux は `~/.config/rviewer` で、`XDG_CONFIG_HOME` は見ない)、一時ファイルでの置き換え `replace_file` (保存や取り寄せでは、`tempfile` の `persist` ではなくこれを使う。`persist` は、置き換え先をほかが開いていると Windows で失敗する)。`Os` / `Env`。Windows でパッケージ (MSIX) として動くときは、`Env::from_process()` がファミリ名を取り、3 つの場所を `%LOCALAPPDATA%\Packages\<ファミリ名>\LocalCache\{Roaming,Local}\rviewer` の下にする (AppData への書き込みの振り替え先と同じ。外部のアプリに実在のパスを渡すため)。自分のパッケージ (`cbtks.rviewer_`) のときだけ使う | あり (rmemo から写した) |
-| `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
+| `proc` | 外部コマンドの実行 (端末で入力させない、タイムアウト、Windows の窓を出さない)。標準入力にバイト列を渡し、0 以外の終了も値で返す `run_with_input`。`BackendError`、`Interaction`、両方をまとめる `Failure` | あり |
 | `config` | `config.json` の読み書き (xviewer と同じ形式。`geometry` は大きさだけ。位置は rviewer で足した `window_position`。MCP のリソースだけが `mcp_place` を持つ。ポートとトークンは持たない) | あり |
 | `placement` | 終了時のウィンドウの位置とディスプレイの構成 (`WindowPosition`)、次の起動で戻してよいかの判定 `restore` (構成が違うか、上端が画面の外なら戻さない) | あり |
 | `appearance` | 外観 (system / light / dark) の判定と配色 (18 キー。ダイアログの膜の `scrim` は rviewer で足した)。判定の入力は `SystemProbe` で差し替える | あり |
@@ -89,9 +92,9 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `opener` | テキストの判定、テキストを開くコマンド (既定は `xmemo`)、関連付けアプリ、Markdown をブラウザで開く。関連付けに回さないエディタ起動 `send_to_editor`。xmemo に SSH の場所を渡す `send_location_to_memo`。起動は `Launcher` で差し替える | あり |
 | `xmemo` | テキストを開くコマンドが xmemo で、引数の `/ssh:` に対応しているかを、実行せずに調べる (xmemo に版を出力するオプションは無く、何を付けても画面が開く)。ふつうの実行ファイルは中の文言「場所が不正です」(rmemo の `startup.rs`)、Windows の実行エイリアスはリンク先のパッケージの版 (1.1.0.0 より新しいか) で見る。分からなければ未対応とし、写しを開く | あり |
 | `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
-| `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、リモート ポート転送 `remote::forward` (閲覧とは別の、SFTP を開かない接続。ProxyJump は可、ProxyCommand は不可)、同期に呼ぶための `remote::hub` (`exec_aside` は、閲覧の接続の順番を待たない使い捨ての接続)、testkit | あり (rmemo から写した。`forward` と `hub` は rviewer で作った) |
-| `mcp` | MCP のリソース。`policy` (開いてよいかの判定。通信しない。`DEFAULT_EXTENSIONS` と、必ず断る `DENIED`)、`open` (リンクを解決して範囲と種類を確かめて開く)、`rv_config` (`rv.json` を手元か SFTP で読む)、`server` (HTTP の保護と `open_file` のツール。`rmcp` と `hyper`)、`service` (スレッド `rviewer-mcp`、待ち受けと張り直し) | あり |
-| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` (`SystemBackend` が、xmemo の対応の判定を起動時に 1 回だけ行って覚える)、ダイアログの入力の検証 (`form`)、MCP の状態の見せ方 (`mcp`。`McpPanel`) | あり |
+| `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、リモート ポート転送 `remote::forward` (閲覧とは別の、SFTP を開かない接続。ProxyJump は可、ProxyCommand は不可)、コマンドの実行 `remote::exec` (同じく別の接続で、pty は使わない。出力は 64 KB まで。ProxyJump と ProxyCommand の扱いは転送と同じ)、同期に呼ぶための `remote::hub` (`exec_aside` は、閲覧の接続の順番を待たない使い捨ての接続)、testkit | あり (rmemo から写した。`forward` と `hub` は rviewer で作った) |
+| `mcp` | MCP のリソース。`policy` (開いてよいかの判定。通信しない。`DEFAULT_EXTENSIONS` と、必ず断る `DENIED`)、`open` (リンクを解決して範囲と種類を確かめて開く)、`rv_config` (`rv.json` を手元か SFTP で読む)、`setup` (準備: 埋め込んだ `rv` を標準入力で Python に渡して `--install` を実行する。手元は子プロセス、SSH は `remote::exec`)、`server` (HTTP の保護と `open_file` のツール。`rmcp` と `hyper`)、`service` (スレッド `rviewer-mcp`、準備、待ち受けと張り直し) | あり |
+| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` (`SystemBackend` が、xmemo の対応の判定を起動時に 1 回だけ行って覚える)、ダイアログの入力の検証 (`form`)、MCP の状態の見せ方 (`mcp`。`McpPanel`)。`App` は、準備が要るリソースの印と、準備の失敗の理由をメモリにだけ持つ (`config.json` には書かない) | あり |
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
 
@@ -128,6 +131,10 @@ xviewer の「守ること」を Rust に置き換えたもの。
 Claude Code などが動くコンピューターで、rviewer にファイルを開くよう頼むコマンド。
 
 - `rv` は、Python 3.9 以上の標準ライブラリだけを使う 1 ファイルに保つ (写すだけで使えるように)。SKILL の文章もこの中に持つ。
+- `rv --install` は、自分を `~/.local/bin/rv` に置いて、`--init --skill` を実行する。`rv` は `rviewer-core` の `mcp::setup` に `include_str!` で埋め込まれ、rviewer はこれで準備する (`rv` を変えたら rviewer のビルドも変わる)。
+- `rv` を見分ける目印は、`rv` の `MARK`、`__doc__` の 1 行目、`Makefile` の `RV_MARK` の 3 つを同じにする。変えると、置いてある `rv` が別物とみなされる。
+- `rv --install` を標準入力から実行する Python の 1 行は、`mcp::setup` と `test_rv.py` (`BOOTSTRAP`) にある。両方を揃える。
+- `SKILL_TEMPLATE` を変えると、前の版が置いた SKILL は「内容の違う SKILL」になり、準備は失敗と表示される (上書きしない)。
 - 先頭の版の確認まで古い Python でも進めるよう、f-string などの新しい構文を使わない。
 - テストは `test_rv.py` (`unittest` だけ)。`python3 -B -m unittest discover -s tools/rv`。本物の MCP のサーバーにつなぐテストは `rviewer-core` の `mcp::rv_tests`。
 - 要求の形 (`PROTOCOL`、ヘッダー) は `mcp::server` と、`rv.json` の形は `mcp::rv_config` と揃える。
@@ -165,6 +172,6 @@ rmemo (`/home/chiba/git/rmemo`) からコピーしたコードは、共有せず
 | `crates/rviewer/src/winit_hook.rs` | `crates/rmemo/src/winit_hook.rs` | `ModifiersChanged` の処理だけ。IME の処理を削った |
 | `crates/rviewer-core/src/preview.rs` | `crates/memo-core/src/preview.rs` | memo-core への依存を外した。xviewer の出力に合わせた (クラス名 `xv-ln`、text にも CSP、Mermaid の初期化の保護、head の並び、viewport、`<base>` はローカルのときだけ、CSS、Mermaid のローカルのパス)。大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示する (`MERMAID_CSS`、`MERMAID_JS`)。手元のファイルを参照させない指定 (`RenderOptions::local_files` と `csp` の引数) は rviewer だけの変更。これを rmemo に写したときの `MERMAID_JS` の修正 3 点 (拡大表示の書体、生の HTML の図、窓の大きさへの合わせ直し) を、rmemo の `27a7b62` から取り込んだ。入れ子の図を描く対象から外すことと、クリックの揺れを移動とみなさないことは、rviewer だけの変更 |
 | `crates/rviewer-core/src/sshconfig.rs` | `crates/memo-core/src/sshconfig.rs` | エラーの文言を日本語にした |
-| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`RemoteLocation::to_xmemo` (xmemo の表記にする。規則は rmemo の `location.rs` に合わせる) と `fs::read_head` を足した。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。issue #41 で足したもの (rviewer だけ): `forward.rs`、`forward_tests.rs`、`connect.rs` の `open_link` / `Link` / `ForwardSink` と転送のチャネルの受け入れと拒否、`fs::realpath` と `RemoteStat::is_regular`、`hub` の `exec_aside` と `PromptState::fork`、testkit の転送への対応。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ。testkit の `drop_connections` が接続の閉じるまで待つ修正を、rmemo の `aa7a492e27` と `78b91687d3` から取り込んだ (違いは、`open_connections` を減らす `OpenGuard` だけ) |
+| `crates/rviewer-core/src/remote/` (`mod`、`connect`、`auth`、`hostkey`、`fs`、`testkit`、`tests`) | `crates/memo-core/src/remote/` | 書き込みと worker を削った。known_hosts は 2 つを読み、専用のものにだけ書く。タイムアウトを接続 15 秒、認証 20 秒にした。取得はキャッシュの一時ファイルへ順に書く (上限なし)。`RemoteLocation::to_xmemo` (xmemo の表記にする。規則は rmemo の `location.rs` に合わせる) と `fs::read_head` を足した。`hub.rs`、`hub_tests.rs`、`fs_tests.rs` は rviewer で作った。issue #41 で足したもの (rviewer だけ): `forward.rs`、`forward_tests.rs`、`connect.rs` の `open_link` / `Link` / `ForwardSink` と転送のチャネルの受け入れと拒否、`fs::realpath` と `RemoteStat::is_regular`、`hub` の `exec_aside` と `PromptState::fork`、testkit の転送への対応。issue #46 で足したもの (rviewer だけ): `exec.rs`、`exec_tests.rs`、`testkit.rs` の exec への対応、`forward.rs` の `connect_failure` を `exec` と共通にする変更。ポートの再利用で失敗しうるテスト 2 件の修正を、rmemo の `09d022bc58` から取り込んだ。testkit の `drop_connections` が接続の閉じるまで待つ修正を、rmemo の `aa7a492e27` と `78b91687d3` から取り込んだ (違いは、`open_connections` を減らす `OpenGuard` だけ) |
 
 コピーしたコードを足したら、この表に足す。rmemo の `remote::is_dead` は russh-sftp のエラーの文言に頼っているので、russh / russh-sftp を上げるときは確かめる。
