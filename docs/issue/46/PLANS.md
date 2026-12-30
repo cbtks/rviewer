@@ -195,7 +195,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - テスト: 新しく置く (Linux は権限 0755)、同じ中身なら書かない、古い `rv` を置き換える、別の `rv` とフォルダと壊れたリンクは変えずに失敗し `rv.json` も作らない、この `rv` へのリンクは残す、2 回続けて実行してもトークンが変わらない、内容の違う SKILL を残して終了コード 1、標準入力から渡して実行できる、置いた `rv` が単独で動く、出力にトークンが出ない
 - 完了条件: `python3 -B -m unittest discover -s tools/rv` と `cargo test -p rviewer-core rv_tests` が通る
 
-### S4. 子プロセスと SSH でのコマンドの実行  [~] 実行中
+### S4. 子プロセスと SSH でのコマンドの実行  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `core/proc.rs`、`core/remote/exec.rs` (新規)、`exec_tests.rs` (新規)、`mod.rs`、`testkit.rs`
@@ -309,6 +309,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 2026-12-30 S2 (途中): 試作と手順を作った (`target/issue46-s2.zip`。コミットしない)。Windows 11 での実行は利用者の結果待ち。文書で分かったこと:
   - AppData に新しく作るファイルは、パッケージごとの場所に振り替わる。AppData の外は振り替わらない。子プロセスに及ぶかは、文書と実際の報告が合わず、実機で確かめる
   - Microsoft Store 版の Python は、rviewer と関係なく自分でも AppData を振り替えるとみられる。その場合、手で実行した `rv --init` の `rv.json` も rviewer から見えない (未確認。試作の対照で確かめる)
+- 2026-12-30 S4: `proc::run_with_input` と `remote::exec::run`、testkit の exec への対応を追加。`remote::` 150 件、`proc::` 17 件、lint、Windows 向けの確認が通った。失敗は `ExecError` で、接続の失敗と切断 (`Connect`。中身は `ForwardError`) と、接続の後の失敗と全体の時間切れ (`Run`) に分けた
 
 ## 改訂履歴
 

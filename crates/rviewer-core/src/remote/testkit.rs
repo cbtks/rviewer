@@ -9,7 +9,7 @@
 //!   `..` は根を越えない。realpath / readlink が返すパスも POSIX 形式 (先頭は `/`) になる。
 //! - サーバーは専用のスレッドと tokio のランタイムで動く。呼び出し側は同期のテストでもよい。`Drop` で止まる。
 //! - [`Knobs`] を実行中に書き換えて、認証、posix-rename、rename の失敗、stat の書き換え、遅延、
-//!   direct-tcpip (踏み台)、リモート ポート転送 (rviewer で足した)、切断を切り替える。
+//!   direct-tcpip (踏み台)、リモート ポート転送と exec (どちらも rviewer で足した)、切断を切り替える。
 //! - パーミッションは Unix では本物のファイルの mode。Windows では仮想の表に持つ (どちらも同じ結果になる)。
 //!   Windows では symlink / readlink は使えない (`OpUnsupported`)。
 //! - [`SftpEnv`] は、サーバー、ホスト鍵、クライアントの鍵、一時の `home/.ssh` (config と known_hosts)、
@@ -46,6 +46,49 @@ pub type RenameFail = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// データを書く直前に呼ぶフック。引数は仮想の絶対パス。
 pub type WriteHook = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// exec の要求への応え方 (rviewer で足した)。
+#[derive(Debug, Clone, Default)]
+pub enum ExecMode {
+    /// 断る。
+    #[default]
+    Refuse,
+    /// 決めた結果を返す。
+    Reply(ExecReply),
+    /// 受け付けて、何も返さない。
+    Silent,
+    /// 標準入力を読み終えてから、`sh -c` で実行する。`HOME` と作業ディレクトリは仮想の home の
+    /// ローカルのパス、ほかの環境変数は `PATH` だけ。
+    #[cfg(unix)]
+    Shell,
+}
+
+/// [`ExecMode::Reply`] の結果 (rviewer で足した)。
+#[derive(Debug, Clone)]
+pub struct ExecReply {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub end: ExecEnd,
+    /// true なら、標準入力の終わりを待たずに返して閉じる。
+    pub before_stdin: bool,
+}
+
+/// コマンドの終わり方 (rviewer で足した)。
+#[derive(Debug, Clone, Copy)]
+pub enum ExecEnd {
+    Status(u32),
+    Signal,
+    /// 終了コードもシグナルも送らずに、チャネルを閉じる。
+    NoStatus,
+}
+
+/// 受けた exec の要求 (rviewer で足した)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecRecord {
+    pub command: String,
+    /// 標準入力。終わり (EOF) まで受け取るまでは空。
+    pub stdin: Vec<u8>,
+}
+
 /// 実行中に切り替えられる設定と、カウンタ。
 #[derive(Clone)]
 pub struct Knobs {
@@ -77,6 +120,9 @@ pub struct Knobs {
     pub remote_forwards: Vec<u16>,
     /// true なら sftp サブシステムの要求を断る (認証の後の失敗の模擬。rviewer で足した)。
     pub refuse_sftp: bool,
+    /// exec の要求への応え方と、受けた要求 (rviewer で足した)。
+    pub exec: ExecMode,
+    pub execs: Vec<ExecRecord>,
     /// stat が返す uid / gid (本物のファイルの持ち主ではなく、これを返す)。
     pub uid: u32,
     pub gid: u32,
@@ -107,6 +153,8 @@ impl Knobs {
             allow_remote_forward: false,
             remote_forwards: Vec::new(),
             refuse_sftp: false,
+            exec: ExecMode::Refuse,
+            execs: Vec::new(),
             uid: 1000,
             gid: 1000,
             password_attempts: 0,
@@ -314,6 +362,7 @@ async fn serve(
                     chans: HashMap::new(),
                     opened: HashSet::new(),
                     listeners: HashMap::new(),
+                    execs: HashMap::new(),
                 };
                 let mut kill = shared.kill.subscribe();
                 let config = config.clone();
@@ -357,6 +406,85 @@ struct Ssh {
     opened: HashSet<ChannelId>,
     /// 転送の待ち受け (キーはポート)。
     listeners: HashMap<u32, JoinHandle<()>>,
+    /// 標準入力を受け取っている exec のチャネル (rviewer で足した)。
+    execs: HashMap<ChannelId, Exec>,
+}
+
+/// 実行中の exec (rviewer で足した)。
+struct Exec {
+    /// [`Knobs::execs`] の中の位置。
+    index: usize,
+    stdin: Vec<u8>,
+    mode: ExecMode,
+}
+
+/// exec の結果を送って、チャネルを閉じる。終了コードは、EOF より後に送る。
+async fn send_reply(handle: russh::server::Handle, id: ChannelId, reply: ExecReply) {
+    if !reply.stdout.is_empty() {
+        let _ = handle.data(id, reply.stdout).await;
+    }
+    if !reply.stderr.is_empty() {
+        let _ = handle.extended_data(id, 1, reply.stderr).await;
+    }
+    let _ = handle.eof(id).await;
+    match reply.end {
+        ExecEnd::Status(code) => {
+            let _ = handle.exit_status_request(id, code).await;
+        }
+        ExecEnd::Signal => {
+            let _ = handle
+                .exit_signal_request(id, russh::Sig::KILL, false, String::new(), String::new())
+                .await;
+        }
+        ExecEnd::NoStatus => {}
+    }
+    let _ = handle.close(id).await;
+}
+
+/// `sh -c` で実行して、結果を送る。サーバーのランタイムを止めないよう、子は別のスレッドで待つ。
+#[cfg(unix)]
+fn run_shell(
+    shared: &Shared,
+    command: String,
+    stdin: Vec<u8>,
+    handle: russh::server::Handle,
+    id: ChannelId,
+) {
+    let home = local_of(shared, &shared.home);
+    let mut env = HashMap::from([("HOME".to_owned(), home.display().to_string())]);
+    if let Ok(path) = std::env::var("PATH") {
+        env.insert("PATH".to_owned(), path);
+    }
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let script = "cd \"$HOME\" && exec sh -c \"$1\"";
+        let args = ["sh", "-c", script, "sh", &command];
+        let _ = tx.send(crate::proc::run_with_input(
+            &args,
+            Some(&env),
+            &stdin,
+            Duration::from_secs(60),
+        ));
+    });
+    tokio::spawn(async move {
+        let reply = match rx.await {
+            Ok(Ok(out)) => ExecReply {
+                stdout: out.stdout,
+                stderr: out.stderr,
+                end: out
+                    .code
+                    .map_or(ExecEnd::Signal, |c| ExecEnd::Status(c as u32)),
+                before_stdin: false,
+            },
+            r => ExecReply {
+                stdout: Vec::new(),
+                stderr: format!("{r:?}").into_bytes(),
+                end: ExecEnd::Status(126),
+                before_stdin: false,
+            },
+        };
+        send_reply(handle, id, reply).await;
+    });
 }
 
 impl Drop for Ssh {
@@ -499,11 +627,79 @@ impl russh::server::Handler for Ssh {
         Ok(())
     }
 
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        data: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        // 受け取り側を捨てる (読まないチャネルがあると、サーバーの処理が止まる)
+        self.chans.remove(&id);
+        let (mode, index) = {
+            let mut k = lock(&self.shared.knobs);
+            k.execs.push(ExecRecord {
+                command: String::from_utf8_lossy(data).into_owned(),
+                stdin: Vec::new(),
+            });
+            (k.exec.clone(), k.execs.len() - 1)
+        };
+        if matches!(mode, ExecMode::Refuse) {
+            session.channel_failure(id)?;
+            return Ok(());
+        }
+        session.channel_success(id)?;
+        // EOF でこちらから閉じない
+        self.opened.remove(&id);
+        match mode {
+            ExecMode::Reply(reply) if reply.before_stdin => {
+                tokio::spawn(send_reply(session.handle(), id, reply));
+            }
+            mode => {
+                let stdin = Vec::new();
+                self.execs.insert(id, Exec { index, stdin, mode });
+            }
+        }
+        Ok(())
+    }
+
+    async fn data(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if let Some(exec) = self.execs.get_mut(&channel) {
+            exec.stdin.extend_from_slice(data);
+        }
+        Ok(())
+    }
+
     async fn channel_eof(
         &mut self,
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if let Some(exec) = self.execs.remove(&channel) {
+            let command = {
+                let mut k = lock(&self.shared.knobs);
+                let record = &mut k.execs[exec.index];
+                record.stdin.clone_from(&exec.stdin);
+                record.command.clone()
+            };
+            match exec.mode {
+                ExecMode::Reply(reply) => {
+                    tokio::spawn(send_reply(session.handle(), channel, reply));
+                }
+                #[cfg(unix)]
+                ExecMode::Shell => {
+                    let handle = session.handle();
+                    run_shell(&self.shared, command, exec.stdin, handle, channel);
+                }
+                ExecMode::Refuse | ExecMode::Silent => {}
+            }
+            #[cfg(not(unix))]
+            let _ = command;
+        }
         // 転送のチャネル (こちらが開いた) の EOF は片側だけの終了なので、閉じない
         if self.opened.contains(&channel) {
             session.close(channel)?;
