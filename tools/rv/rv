@@ -8,7 +8,11 @@
 import sys
 
 if sys.version_info < (3, 9):
-    sys.stderr.write("rv: Python 3.9 以上が必要です (今は %d.%d)\n" % sys.version_info[:2])
+    _message = "rv: Python 3.9 以上が必要です (今は %d.%d)\n" % sys.version_info[:2]
+    if str is bytes:  # Python 2
+        sys.stderr.write(_message)
+    else:  # rviewer は UTF-8 として読む
+        sys.stderr.buffer.write(_message.encode("utf-8"))
     sys.exit(1)
 
 import http.client

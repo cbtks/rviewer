@@ -229,7 +229,9 @@ mod tests {
         ] {
             assert!(!bare.contains_key(name), "{name}");
         }
-        assert_eq!(bare.get("PATH"), std::env::var("PATH").ok().as_ref());
+        // Windows では、名前が `Path` のことがある。
+        let path = bare.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH"));
+        assert_eq!(path.map(|(_, v)| v), std::env::var("PATH").ok().as_ref());
         let set = local_env(&context(
             Env::new(tmp.path())
                 .with("APPDATA", "a")

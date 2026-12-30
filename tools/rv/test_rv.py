@@ -354,6 +354,14 @@ class InstallTest(Base):
         self.assertEqual(p.returncode, 0, p.err)
         self.assertIn("変えていません", p.out)
 
+    def test_old_python_is_explained_in_utf8(self):
+        code = "import sys;sys.version_info=(3,8,0);" + BOOTSTRAP.replace("import sys;", "")
+        p = self.python(["-X", "utf8=0", "-c", code, "--install"], stdin=self.source,
+                        env=dict(self.env, PYTHONIOENCODING="ascii:backslashreplace"))
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.err, "rv: Python 3.9 以上が必要です (今は 3.8)\n")
+        self.assertFalse(os.path.exists(self.dest))
+
     def test_second_run_writes_nothing(self):
         self.assertEqual(self.rv("--install").returncode, 0)
         config = self.read(self.conf)
