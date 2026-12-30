@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod backends;
 pub mod config;
 pub mod gitrepo;
+pub mod help;
 pub mod mcp;
 pub mod model;
 pub mod opener;

@@ -1778,8 +1778,23 @@ fn double_click_on_empty_area_adds_resource() {
     });
     assert!(u.requests.is_empty());
     let u = h.input(Input::Command(Command::About));
-    assert!(
-        matches!(&u.requests[0], Request::About { message, .. } if message.starts_with("rviewer "))
+    assert!(matches!(
+        &u.requests[0],
+        Request::About { title, message }
+            if title == "バージョン情報" && message.starts_with("rviewer ")
+    ));
+}
+
+#[test]
+fn help_command_requests_the_help_dialog() {
+    let (mut h, _l) = tree_h();
+    let u = h.input(Input::Command(Command::Help));
+    assert_eq!(
+        u.requests,
+        [Request::Help {
+            title: "rviewer について".to_owned(),
+            lines: crate::help::lines(),
+        }]
     );
 }
 

@@ -141,7 +141,7 @@ rviewer は、ローカル ディレクトリ、リモート ディレクトリ 
 - 作業: `main` を最新にして `feature/issue47-help` を作り、この計画をコミットする
 - 完了条件: 作業ブランチの上で `git status` がきれい
 
-### S2. 説明の文と状態機械 (`rviewer-core`)  [~] 実行中
+### S2. 説明の文と状態機械 (`rviewer-core`)  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `core/help.md`、`core/help.rs` (新規)、`core/lib.rs`、`core/model/app.rs`、`core/model/tests.rs`
@@ -151,7 +151,7 @@ rviewer は、ローカル ディレクトリ、リモート ディレクトリ 
   - テスト: 見出しが「機能概要」「使い方」「TIPS」の順、どの行も空でない、記法の印 (`#`、`-`、`` ` ``、`**`) が文に残らない、`Command::Help` で `Request::Help` が出る、`Command::About` は今までどおり
 - 完了条件: `cargo test -p rviewer-core help` と `cargo test -p rviewer-core model::` が通る
 
-### S3. メニューとダイアログ (`rviewer`)  [ ] 未着手
+### S3. メニューとダイアログ (`rviewer`)  [x] 完了
 - 担当: general-purpose
 - 依存: S2
 - 対象: `gui/src/menu.rs`、`gui/src/dialogs.rs`、`gui/src/shell.rs`、`gui/ui/dialogs.slint`、`gui/src/main.rs` (必要なら)、`gui/src/tests.rs`
@@ -162,7 +162,7 @@ rviewer は、ローカル ディレクトリ、リモート ディレクトリ 
   - スナップショット: 説明の先頭と末尾 (ライトとダーク)、最小の窓、「バージョン情報」。画像を見て、切れや重なりが無いことを確かめる
 - 完了条件: `cargo test -p rviewer`、`make lint`、`make check-windows` が通り、画像に問題が無い
 
-### S4. テスト全件とレビュー  [ ] 未着手
+### S4. テスト全件とレビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S3
 - 作業: `make lint`、`make test`、`make check-windows`。差分をレビューし、指摘を直すか、採らない理由を進捗ログに書く
@@ -175,7 +175,7 @@ rviewer は、ローカル ディレクトリ、リモート ディレクトリ 
 - ⏸ 利用者確認: 見え方と文
 - 完了条件: 結果を進捗ログに書いた
 
-### S6. ドキュメント  [ ] 未着手
+### S6. ドキュメント  [~] 実行中
 - 担当: general-purpose
 - 依存: S5
 - 対象: `README.md`、`CLAUDE.md`、`PRIVACY.md`、`packaging/msix/STORE.md`、`core/mcp/open.rs` (エラーの文言 1 か所)
@@ -216,6 +216,8 @@ rviewer は、ローカル ディレクトリ、リモート ディレクトリ 
 
 <!-- plans-exec が追記する。YYYY-MM-DD S<番号>: <結果・判明したこと> -->
 - 2026-12-31 S1: `feature/issue47-help` を作り、計画をコミットした
+- 2026-12-31 S2、S3: 説明の文と、スクロールするダイアログを足した。S2 だけではビルドが通らないので、1 つのコミットにした。説明の箱は、キーで送るために中の高さを参照するので、`if` で囲まず隠しておく。全件 (rviewer 87 件、rviewer-core 574 件、`rv` 43 件)、lint、Windows 向けの確認が通った。マウスのホイールは S5 で見る
+- 2026-12-31 S6: 説明の文が決まっているので、S5 を待たずに始めた
 
 ## 改訂履歴
 

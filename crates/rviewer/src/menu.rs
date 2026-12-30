@@ -33,6 +33,7 @@ pub mod id {
     pub const HTML: &str = "html:";
     pub const APPEARANCE: &str = "appearance:";
     pub const MEMO_COMMAND: &str = "memo-command";
+    pub const HELP: &str = "help";
     pub const ABOUT: &str = "about";
 }
 
@@ -145,7 +146,10 @@ pub fn build(st: &MenuState) -> MenuModel {
             .map(|(v, label)| radio(*v == st.appearance, label, format!("{}{v}", id::APPEARANCE)))
             .collect(),
         settings: vec![cmd("テキストを開くコマンド...", None, id::MEMO_COMMAND)],
-        help: vec![cmd("rviewer について", None, id::ABOUT)],
+        help: vec![
+            cmd("rviewer について", None, id::HELP),
+            cmd("バージョン情報", None, id::ABOUT),
+        ],
     }
 }
 
@@ -160,6 +164,7 @@ pub fn command_for(item: &str) -> Option<Command> {
         id::HIDDEN => Command::ToggleHidden,
         id::MD_LINES => Command::ToggleMarkdownLineNumbers,
         id::MEMO_COMMAND => Command::AskMemoCommand,
+        id::HELP => Command::Help,
         id::ABOUT => Command::About,
         other => {
             if let Some(v) = other.strip_prefix(id::HTML) {
@@ -240,7 +245,7 @@ mod tests {
             ["○ システムに合わせる", "○ ライト", "● ダーク"]
         );
         assert_eq!(titles(&m.settings), ["テキストを開くコマンド..."]);
-        assert_eq!(titles(&m.help), ["rviewer について"]);
+        assert_eq!(titles(&m.help), ["rviewer について", "バージョン情報"]);
     }
 
     /// どの項目の id も、モデルのコマンドになる。

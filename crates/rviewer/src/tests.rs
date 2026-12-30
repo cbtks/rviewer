@@ -1454,7 +1454,7 @@ fn about_and_error_dialogs_close_with_enter_or_escape() {
     t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
     t.settle();
     assert_eq!(t.dlg().get_kind(), 5);
-    assert_eq!(t.dlg().get_title(), "rviewer");
+    assert_eq!(t.dlg().get_title(), "バージョン情報");
     assert!(t.dlg().get_message().contains(env!("CARGO_PKG_VERSION")));
     t.press(K::Return);
     assert_eq!(t.dlg().get_kind(), 0);
@@ -1474,6 +1474,140 @@ fn about_and_error_dialogs_close_with_enter_or_escape() {
     t.press(K::Return);
     assert_eq!(t.dlg().get_kind(), 0);
     assert!(t.answers().is_empty());
+}
+
+impl T {
+    fn open_help(&self) {
+        self.ui.invoke_menu_activated(crate::menu::id::HELP.into());
+        self.settle();
+    }
+
+    /// 説明の文が `text` の行の、窓の中での上端と下端 (スクロールで変わる)。
+    /// 範囲の外に隠れた行は `None`。
+    fn help_line(&self, text: &str) -> Option<(f32, f32)> {
+        let el = ElementHandle::find_by_accessible_label(&self.ui, text).next()?;
+        let y = el.absolute_position().y;
+        Some((y, y + el.size().height))
+    }
+
+    /// 説明のスクロールする範囲の上端と下端。
+    fn help_view(&self) -> (f32, f32) {
+        let el = ElementHandle::find_by_element_id(&self.ui, "DialogLayer::help-sv")
+            .next()
+            .expect("説明の表示が無い");
+        let y = el.absolute_position().y;
+        (y, y + el.size().height)
+    }
+}
+
+#[test]
+fn help_dialog_opens_and_closes_with_enter_escape_or_ok() {
+    let t = T::new(|_| Vec::new());
+    for close in [Some(K::Return), Some(K::Escape), None] {
+        t.open_help();
+        assert_eq!(t.dlg().get_kind(), 6);
+        assert_eq!(t.dlg().get_title(), "rviewer について");
+        let lines = rviewer_core::help::lines();
+        assert_eq!(t.dlg().get_help_lines().row_count(), lines.len());
+        match close {
+            Some(k) => t.press(k),
+            None => {
+                let ok = ElementHandle::find_by_element_id(&t.ui, "DialogLayer::help-ok")
+                    .next()
+                    .expect("OK が無い");
+                t.click_el(&ok);
+                t.settle();
+            }
+        }
+        assert_eq!(t.dlg().get_kind(), 0);
+    }
+    assert!(t.answers().is_empty());
+}
+
+#[test]
+fn help_dialog_scrolls_within_both_ends_in_the_smallest_window() {
+    let t = T::new(|_| Vec::new());
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(480.0, 240.0));
+    t.settle();
+    t.open_help();
+    let lines = rviewer_core::help::lines();
+    let last = &lines[lines.len() - 1].text;
+    let second = &lines[1].text;
+    let top = t.help_line(second).expect("2 行目が見えない").0;
+    let view = t.help_view();
+    assert_eq!(t.help_line(last), None, "最後の行が初めから見えている");
+
+    // 上の端より先へは送らない
+    for k in [K::UpArrow, K::PageUp, K::Home] {
+        t.press(k);
+        assert_eq!(t.dlg().get_help_y(), 0.0);
+    }
+    t.press(K::DownArrow);
+    assert_eq!(t.dlg().get_help_y(), -60.0);
+    assert_eq!(t.help_line(second).map(|(y, _)| y), Some(top - 60.0));
+    t.press(K::UpArrow);
+    assert_eq!(t.dlg().get_help_y(), 0.0);
+    // PageDown と Space は同じで、1 画面より短い
+    t.press(K::PageDown);
+    let page = -t.dlg().get_help_y();
+    assert!(page > 0.0 && page < view.1 - view.0, "{page}");
+    t.press(K::Space);
+    assert_eq!(t.dlg().get_help_y(), -2.0 * page);
+    t.press(K::PageUp);
+    assert_eq!(t.dlg().get_help_y(), -page);
+
+    // End で最後の行が範囲の下端に来て、その先へは送らない
+    t.press(K::End);
+    let end = t.dlg().get_help_y();
+    let bottom = t.help_line(last).expect("最後の行が見えない").1;
+    assert!((bottom - view.1).abs() < 1.0, "{bottom} {view:?}");
+    for k in [K::DownArrow, K::PageDown, K::Space, K::End] {
+        t.press(k);
+        assert_eq!(t.dlg().get_help_y(), end);
+    }
+    t.press(K::Home);
+    assert_eq!(t.dlg().get_help_y(), 0.0);
+
+    // OK は窓の中にあって押せる
+    let ok = ElementHandle::find_by_element_id(&t.ui, "DialogLayer::help-ok")
+        .next()
+        .expect("OK が無い");
+    assert!(ok.absolute_position().y >= view.1);
+    assert!(ok.absolute_position().y + ok.size().height <= 240.0);
+    // 文の上をクリックしても、キーは効く
+    t.click((240.0, (view.0 + view.1) / 2.0));
+    t.press(K::End);
+    assert_eq!(t.dlg().get_help_y(), end);
+    t.click_el(&ok);
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 0);
+}
+
+#[test]
+fn help_dialog_starts_from_the_top_each_time() {
+    let t = T::new(|_| Vec::new());
+    t.open_help();
+    t.press(K::End);
+    assert!(t.dlg().get_help_y() < 0.0);
+    t.press(K::Escape);
+    t.open_help();
+    assert_eq!(t.dlg().get_help_y(), 0.0);
+    // 閉じた後は、ほかのダイアログがふつうに出る
+    t.press(K::Escape);
+    t.open_add();
+    assert_eq!(t.dlg().get_kind(), 1);
+}
+
+#[test]
+fn version_dialog_keeps_about_slint() {
+    let t = T::new(|_| Vec::new());
+    let about_slint = || ElementHandle::find_by_element_type_name(&t.ui, "AboutSlint").count();
+    assert_eq!(about_slint(), 0);
+    t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
+    t.settle();
+    assert_eq!(t.dlg().get_kind(), 5);
+    assert_eq!(about_slint(), 1);
 }
 
 #[test]
@@ -2204,11 +2338,38 @@ fn snapshots() {
     t.settle();
     snap(&t, &dir, "h-host-key");
     t.press(K::Escape);
-    // (i) rviewer について
+    // (h2) rviewer について (説明) の先頭と末尾
+    t.open_help();
+    snap(&t, &dir, "h2-help-top");
+    t.press(K::End);
+    snap(&t, &dir, "h2-help-end");
+    t.press(K::Escape);
+    t.shell
+        .borrow_mut()
+        .dispatch(Input::Command(Cmd::SetAppearance("dark".into())));
+    t.open_help();
+    snap(&t, &dir, "h2-help-top-dark");
+    t.press(K::End);
+    snap(&t, &dir, "h2-help-end-dark");
+    t.press(K::Escape);
+    t.shell
+        .borrow_mut()
+        .dispatch(Input::Command(Cmd::SetAppearance("light".into())));
+    // (h3) 最小の窓の説明
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(480.0, 240.0));
+    t.open_help();
+    snap(&t, &dir, "h3-help-narrow-top");
+    t.press(K::End);
+    snap(&t, &dir, "h3-help-narrow-end");
+    t.press(K::Escape);
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(900.0, 600.0));
+    // (i) バージョン情報
     t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
     t.settle();
     snap(&t, &dir, "i-about");
-    // (j) ダークの About と追加ダイアログ
+    // (j) ダークのバージョン情報と追加ダイアログ
     t.shell
         .borrow_mut()
         .dispatch(Input::Command(rviewer_core::model::Command::SetAppearance(
