@@ -309,7 +309,7 @@ fn open_associated(
             .is_some_and(|n| policy::is_macro_capable(&n.to_string_lossy()))
     {
         mark_from_internet(&path)
-            .map_err(|e| BackendError(format!("写しに印を付けられません: {e}")))?;
+            .map_err(|e| BackendError(format!("複製に印を付けられません: {e}")))?;
     }
     ctx.launcher.open_associated(&path)?;
     Ok(OpenedWith::Associated)
