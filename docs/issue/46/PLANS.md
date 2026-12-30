@@ -144,14 +144,14 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - **Q3. 確認を取るか**: 確認のダイアログは出さず、追加・編集のダイアログに「OK を押すと、Claude Code が動くコンピューターに `~/.local/bin/rv`、`rv.json`、SKILL を置きます」と書く。`rv --init` を手で実行したときは SKILL を置くかを尋ねるが、ここでは尋ねずに置くことになる (#47 の TIPS の文とも合う)。
 - **Q4. すでに `rv` があるとき**: 上の表のとおり、この `rv` なら置き換え、別の `rv` なら触らない。版は比べないので、古い rviewer で追加すると、新しい `rv` が古いものに戻る。
 - **Q5. リソースを削除したとき**: `rv`、`rv.json`、SKILL を残す。ほかの rviewer や端末からも使えるため。消し方は README に書く。
-- **Q6. Store 版の Windows の「ローカル」**: 振り替えが起きると S2 で分かったら、Python をパッケージの外のプロセスとして起動する (`PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY`。使えるかも S2 で確かめる)。できなければ、Store 版のローカルだけは自動の準備をせず、今の手順を案内する。S2 の結果を利用者に示して確定する。
+- **Q6. Store 版の Windows の「ローカル」**: 特別な扱いはせず、Python を普通に起動する (S2 で、振り替えが起きないと分かった)。
 
 ## スコープ
 
 ### 対象
 
 - `tools/rv/rv`、`tools/rv/test_rv.py`
-- `core/`: `proc.rs`、`remote/` (`exec.rs`、`mod.rs`、`testkit.rs`)、`mcp/` (`setup.rs`、`service.rs`、`mod.rs`)、`model/` (`app.rs`、`mcp.rs`、`job.rs`)。Q6 によっては `Cargo.toml` の `windows-sys` の feature
+- `core/`: `proc.rs`、`remote/` (`exec.rs`、`mod.rs`、`testkit.rs`)、`mcp/` (`setup.rs`、`service.rs`、`mod.rs`)、`model/` (`app.rs`、`mcp.rs`、`job.rs`)
 - `gui/`: `ui/dialogs.slint`、`src/shell.rs`、`src/tests.rs`
 - `README.md`、`CLAUDE.md`、`PRIVACY.md` (日本語と英語)、`packaging/msix/STORE.md`
 
@@ -174,7 +174,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 作業: `git pull --ff-only` で `main` を最新にして `feature/issue46-rv-setup` を作り、この計画をコミットする (`issue #46 の計画を追加 (#46)`)
 - 完了条件: 作業ブランチ上で `git status` がクリーン
 
-### S2. 試作: Store 版の Windows での書き込み先  [~] 実行中
+### S2. 試作: Store 版の Windows での書き込み先  [x] 完了
 - 担当: general-purpose (プログラムと手順の作成)、利用者 (Windows 11 での実行)
 - 依存: S1
 - 対象: 一時フォルダだけ (リポジトリは変えない)
@@ -207,12 +207,12 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - テスト: 出力と終了コード、18 KB 以上の標準入力、出力の上限、時間切れ、拒否、途中の切断、パスワードと未知のホスト鍵、踏み台、ProxyCommand、閲覧の接続と同時に使えること
 - 完了条件: `cargo test -p rviewer-core remote::`、`cargo test -p rviewer-core proc::`、`make lint`、`make check-windows` が通る
 
-### S5. 準備の処理と待ち受けへの組み込み  [ ] 未着手
+### S5. 準備の処理と待ち受けへの組み込み  [~] 実行中
 - 担当: general-purpose
 - 依存: S2、S3、S4
 - 対象: `core/mcp/setup.rs` (新規)、`service.rs`、`mod.rs`、`service_tests.rs`、`rv_tests.rs`、`core/model/job.rs`、`start_mcp` を実装しているテストの偽の `Backend` (`core/model/tests.rs`、`gui/src/tests.rs`)
 - 作業:
-  - `setup.rs`: `include_str!` した `rv` と、起動の 1 行を持つ。ローカルは `OpenContext` の `os` と `env` で子プロセスの環境 (`HOME`、`RVIEWER_DIR` など) を決める。Q6 の決定を反映する
+  - `setup.rs`: `include_str!` した `rv` と、起動の 1 行を持つ。ローカルは `OpenContext` の `os` と `env` で子プロセスの環境 (`HOME`、`RVIEWER_DIR` など) を決める。Windows の Store 版でも、普通に起動する (Q6)
   - Python が見つからないこと (ローカルは起動の失敗、リモートは終了コード 127) を、「Python 3.9 以上が必要です」と分かる文にする。Windows の `python` が Store の案内だけのもの (終了コード 9009) も同じ扱いにする
   - `service.rs`: `McpState::Preparing` と `McpEvent::Setup` を足し、「方式」の表のとおりに動かす。準備が済んだら、張り直しでは実行しない。準備の間も、停止とほかのリソースの待ち受けを妨げない
   - `Backend::start_mcp` に `setup` を足す
@@ -289,7 +289,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 
 ## リスクと未決事項
 
-未決事項: Q6 の扱いの確定だけ。S2 の結果を見て決める。
+未決事項: なし。
 
 リスク:
 
@@ -297,6 +297,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - `~/.local/bin` が無かった Ubuntu では、作った直後は `PATH` に入らず、ログインし直すまで Claude Code から `rv` が見つからないことがある。`PATH` は変えず、README と失敗したときの案内で伝える。
 - SSH 先が、コマンドの実行を許していない (`ForceCommand` など) か、ログイン時に文字を出す設定だと、準備に失敗するか、余分な出力が混ざる。成否は終了コードだけで決め、失敗しても手で置く方法は使える。
 - SSH 先の `python3` は、対話しないシェルの `PATH` で探す。pyenv などだけで入れた Python は見つからないことがある。
+- Windows で Microsoft Store 版の Python を使うと、Python 自身が AppData への書き込みを振り替え、`rv.json` が rviewer から見えず「準備待ち」のままになる可能性がある (未確認)。README に書く。
 - SSH 先のシェルの設定に `RVIEWER_DIR` があると、`rv.json` が別の場所にでき、「準備待ち」のままになる。今の README にある制限と同じ。
 - 利用者が書き換えた SKILL は残すので、`rv` の新しい版で SKILL の文が変わっても、自動では新しくならない。
 
@@ -313,8 +314,10 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 2026-12-30 S2 (途中): Windows 11 (10.0.26300) での 1 回目の結果。`python` は Python install manager の実行エイリアス (`WindowsApps\python.exe`) で、実体は `%LOCALAPPDATA%\Python\pythoncore-3.15-64\python.exe` (3.15.2)
   - パッケージのプロセス自身の書き込みは振り替わった (試験は有効)。普通の起動でも breakaway でも、子と孫はパッケージの外で動き、`rv.json` は実際の `%APPDATA%` にできた。手で実行した場合も同じ
   - エイリアスを経由したので外に出た可能性があり、エイリアスでない `python.exe` (python.org 版など) でも同じかは分からない。実体の `python.exe` を直接指定して、もう 1 回確かめる
+- 2026-12-30 S2: 2 回目 (実体の `python.exe` を直接指定) も同じ結果。普通の起動で、子も孫もパッケージの外で動き、`rv.json` は実際の `%APPDATA%` にできた。Q6 は「普通に起動する」で確定。Microsoft Store 版の Python は、この PC に無いので試していない
 
 ## 改訂履歴
 
 - 2026-12-30 初版
 - 2026-12-30 利用者の承認。Q1 から Q5 を推奨のとおりに決定。Q6 は S2 の結果で確定する
+- 2026-12-30 S2 の結果で Q6 を「普通に起動する」に確定し、S5 と対象の記述を直した
