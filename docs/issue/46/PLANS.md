@@ -251,7 +251,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - 指摘は直すか、採らない理由を進捗ログに書く。直したら全件をやり直す
 - 完了条件: 全件が通り、未対応の指摘が無い
 
-### S9. Ubuntu での確認  [~] 実行中
+### S9. Ubuntu での確認  [x] 完了
 - 担当: メイン、利用者
 - 依存: S8
 - 作業:
@@ -326,6 +326,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 2026-12-30 S10: `README.md`、`PRIVACY.md`、`STORE.md`、`CLAUDE.md` を更新した。`rv` のテスト 43 件と cargo のテスト全件が通った。`SKILL_TEMPLATE` を変えた版では、前の版の SKILL が「内容の違う SKILL」になり、準備が失敗と出る (README に書いた)
 - 2026-12-30 S11: 利用者の承認を得て、push と PR の作成を行った。S9 の画面の確認の結果は、まだ受け取っていない
 - 2026-12-30 S11: PR #48 (https://github.com/cbtks/rviewer/pull/48) を作った。CI は 3 つとも通った (Windows は rviewer 82 件、rviewer-core 532 件、`rv` 43 件のうち 10 件は飛ばす)。Windows 11 の実機での確認を利用者に依頼した
+- 2026-12-30 S9: 利用者が Ubuntu で確かめ、問題なしとの回答を得た (依頼したのは、隔離した環境でのローカルの追加で、何も無い状態、別の `rv` がある状態、Python が見つからない状態の 3 つ)
 
 ## 改訂履歴
 
