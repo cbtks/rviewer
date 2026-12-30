@@ -21,6 +21,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RV = os.path.join(HERE, "rv")
 TOKEN = "0123456789abcdef" * 4
 UNIX = os.name != "nt"
+# rviewer が rv を標準入力で渡して実行するときの 1 行
+BOOTSTRAP = ('import sys;s=sys.stdin.buffer.read();'
+             'exec(compile(s,"rv","exec"),{"__name__":"__main__","RV_SOURCE":s})')
 
 
 def load_module():
@@ -81,7 +84,11 @@ class Base(unittest.TestCase):
                         RVIEWER_DIR=self.conf_dir, CLAUDE_CONFIG_DIR=self.claude_dir)
 
     def rv(self, *args, env=None, cwd=None):
-        p = subprocess.run([sys.executable, "-B", RV] + list(args), input=b"",
+        return self.python(["-B", RV] + list(args), env=env, cwd=cwd)
+
+    def python(self, args, stdin=b"", env=None, cwd=None):
+        """Python を実行し、出力にトークンや例外の跡が無いことを確かめる。"""
+        p = subprocess.run([sys.executable] + args, input=stdin,
                            capture_output=True, env=env or self.env, cwd=cwd or self.work, timeout=60)
         p.out = p.stdout.decode("utf-8").replace("\r\n", "\n")
         p.err = p.stderr.decode("utf-8").replace("\r\n", "\n")
@@ -294,6 +301,153 @@ class InitTest(Base):
         self.assertIn('\npython "C:/Users/o\'a b/rv" "<ファイルのパス>"\n', windows)
         self.assertIn("\n  - 'Bash(python \"C:/Users/o''a b/rv\" *)'\n", windows)
         self.assertIn("\n  - 'PowerShell(python \"C:/Users/o''a b/rv\" *)'\n", windows)
+
+
+class InstallTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.dest = os.path.join(self.env["HOME"], ".local", "bin", "rv")
+        with open(RV, "rb") as f:
+            self.source = f.read()
+        self.mark = load_module().MARK
+
+    def write_bytes(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def read_bytes(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def assert_refused(self, p):
+        self.assertEqual(p.returncode, 1, p.out)
+        self.assertIn("上書きしません", p.err.splitlines()[0])
+        self.assertFalse(os.path.exists(self.conf))
+        self.assertFalse(os.path.exists(self.skill))
+
+    def test_mark_is_first_line_of_doc_and_makefile(self):
+        self.assertEqual(load_module().__doc__.splitlines()[0], self.mark)
+        makefile = self.read(os.path.join(HERE, "..", "..", "Makefile"))
+        self.assertIn("\nRV_MARK := %s\n" % self.mark, makefile)
+
+    def test_installs_and_initializes(self):
+        p = self.rv("--install")
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertEqual(self.read_bytes(self.dest), self.source)
+        self.assertEqual(os.listdir(os.path.dirname(self.dest)), ["rv"])
+        self.assertTrue(os.path.isfile(self.conf))
+        self.assertTrue(os.path.isfile(self.skill))
+        # 置いた rv の出力が、親の出力の後に続く
+        self.assertLess(p.out.index("rv を置きました"), p.out.index("設定を作りました"))
+        if UNIX:
+            self.assertEqual(stat.S_IMODE(os.stat(self.dest).st_mode), 0o755)
+        else:
+            self.assertIn(self.dest.replace("\\", "/"), self.read(self.skill))
+
+    def test_runs_from_stdin_and_installed_rv_works_alone(self):
+        p = self.python(["-I", "-B", "-c", BOOTSTRAP, "--install"], stdin=self.source)
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertEqual(self.read_bytes(self.dest), self.source)
+        self.assertTrue(os.path.isfile(self.skill))
+        p = self.python(["-B", self.dest, "--init"])
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertIn("変えていません", p.out)
+
+    def test_second_run_writes_nothing(self):
+        self.assertEqual(self.rv("--install").returncode, 0)
+        config = self.read(self.conf)
+        os.utime(self.dest, (1000000, 1000000))
+        p = self.rv("--install")
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertIn("rv は最新です", p.out)
+        self.assertEqual(os.stat(self.dest).st_mtime, 1000000)
+        self.assertEqual(self.read(self.conf), config)
+
+    @unittest.skipUnless(UNIX, "unix の権限")
+    def test_adds_execute_permission(self):
+        self.write_bytes(self.dest, self.source)
+        os.chmod(self.dest, 0o644)
+        self.assertEqual(self.rv("--install").returncode, 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.dest).st_mode), 0o755)
+
+    def test_replaces_old_rv(self):
+        self.write_bytes(self.dest, ('#!/usr/bin/env python3\n"""%s"""\n' % self.mark).encode())
+        p = self.rv("--install")
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertEqual(self.read_bytes(self.dest), self.source)
+
+    def test_keeps_another_file(self):
+        large = self.mark.encode() + b"x" * (1024 * 1024)
+        for data in [b"#!/bin/sh\n", b"\x7fELF\xff\x00", large]:
+            with self.subTest(data=data[:8]):
+                self.write_bytes(self.dest, data)
+                self.assert_refused(self.rv("--install"))
+                self.assertEqual(self.read_bytes(self.dest), data)
+
+    def test_keeps_a_folder(self):
+        os.makedirs(self.dest)
+        self.assert_refused(self.rv("--install"))
+        self.assertEqual(os.listdir(self.dest), [])
+
+    def test_reports_os_error(self):
+        self.write(os.path.join(self.env["HOME"], ".local"), "")
+        p = self.rv("--install")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("置けません", p.err)
+        self.assertFalse(os.path.exists(self.conf))
+
+    @unittest.skipUnless(UNIX, "FIFO")
+    def test_does_not_block_on_fifo(self):
+        os.makedirs(os.path.dirname(self.dest))
+        os.mkfifo(self.dest)
+        self.assert_refused(self.rv("--install"))
+        self.assertTrue(stat.S_ISFIFO(os.stat(self.dest).st_mode))
+
+    @unittest.skipUnless(UNIX, "unix のリンク")
+    def test_keeps_broken_and_foreign_links(self):
+        os.makedirs(os.path.dirname(self.dest))
+        other = os.path.join(self.tmp, "other")
+        for target in [os.path.join(self.tmp, "missing"), other]:
+            with self.subTest(target=target):
+                self.write(other, "mine\n")
+                if os.path.islink(self.dest):
+                    os.remove(self.dest)
+                os.symlink(target, self.dest)
+                self.assert_refused(self.rv("--install"))
+                self.assertEqual(os.readlink(self.dest), target)
+                self.assertEqual(self.read(other), "mine\n")
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "missing")))
+
+    @unittest.skipUnless(UNIX, "unix のリンク")
+    def test_keeps_link_to_this_rv(self):
+        target = os.path.join(self.tmp, "repo", "rv")
+        data = self.source + b"# old\n"
+        self.write_bytes(target, data)
+        os.makedirs(os.path.dirname(self.dest))
+        os.symlink(target, self.dest)
+        p = self.rv("--install")
+        self.assertEqual(p.returncode, 0, p.err)
+        self.assertEqual(os.readlink(self.dest), target)
+        self.assertEqual(self.read_bytes(target), data)
+        self.assertTrue(os.path.isfile(self.skill))
+
+    def test_keeps_different_skill_and_exits_with_1(self):
+        self.write(self.skill, "mine\n")
+        p = self.rv("--install")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("上書きしません", p.err)
+        self.assertEqual(self.read(self.skill), "mine\n")
+        self.assertEqual(self.read_bytes(self.dest), self.source)
+        self.assertTrue(os.path.isfile(self.conf))
+
+    def test_takes_nothing_else(self):
+        for args in [("a.md",), ("--init",), ("--skill",), ("--new-token",), ("--port", "1")]:
+            with self.subTest(args=args):
+                p = self.rv("--install", *args)
+                self.assertEqual(p.returncode, 2)
+                self.assertIn("使い方", p.err)
+        self.assertFalse(os.path.exists(self.dest))
 
 
 class OpenTest(Base):

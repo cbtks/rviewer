@@ -184,7 +184,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - ⏸ 利用者確認: Windows 11 での実行と結果。Q6 の扱いの決定
 - 完了条件: Q6 の扱いが決まり、進捗ログに書いた。S3 と S4 は、結果を待たずに進めてよい
 
-### S3. `rv --install`  [~] 実行中
+### S3. `rv --install`  [x] 完了
 - 担当: general-purpose
 - 依存: S1
 - 対象: `tools/rv/rv`、`tools/rv/test_rv.py`
@@ -305,6 +305,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 <!-- plans-exec が追記する。YYYY-MM-DD S<番号>: <結果・判明したこと> -->
 
 - 2026-12-30 S1: `5cb2f07` から `feature/issue46-rv-setup` を作り、計画をコミットした
+- 2026-12-30 S3: `rv --install` を追加。`rv` のテスト 42 件が通った (Windows は CI で確かめる)。1 MiB を超えるファイルは「別のもの」とみなす。Windows は `NUL` を端末とみなすので、子の `rv --init` には空のパイプを渡す
 
 ## 改訂履歴
 
