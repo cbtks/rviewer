@@ -132,11 +132,12 @@ impl Backend for LogBackend {
     fn drop_resource(&self, res_id: &str) {
         self.inner.drop_resource(res_id);
     }
-    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, _: McpSink) {
+    fn start_mcp(&self, res: &Resource, seq: u64, setup: bool, _: &OpenOptions, _: McpSink) {
+        let setup = if setup { ":setup" } else { "" };
         self.log
             .lock()
             .unwrap()
-            .push(format!("start_mcp:{}:{seq}", res.id));
+            .push(format!("start_mcp:{}:{seq}{setup}", res.id));
     }
     fn stop_mcp(&self, res_id: &str) {
         self.log.lock().unwrap().push(format!("stop_mcp:{res_id}"));
@@ -1576,6 +1577,7 @@ impl T {
             .rev()
             .find_map(|l| l.strip_prefix(&prefix))
             .expect("待ち受けを始めていない")
+            .trim_end_matches(":setup")
             .parse()
             .unwrap()
     }
@@ -1611,6 +1613,25 @@ impl T {
 
     fn id_of(&self, row: usize) -> String {
         self.shell.borrow().app().config().resources[row].id.clone()
+    }
+}
+
+impl T {
+    /// 右側の MCP の状態を、下の端まで送る。
+    fn scroll_panel_to_end(&self) {
+        let size = self
+            .ui
+            .window()
+            .size()
+            .to_logical(self.ui.window().scale_factor());
+        self.ui
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(size.width - 60.0, size.height / 2.0),
+                delta_x: 0.0,
+                delta_y: -5000.0,
+            });
+        self.settle();
     }
 }
 
@@ -1755,7 +1776,7 @@ fn mcp_add_dialog_local_and_edit_keeps_fields() {
     assert_eq!(t.res_texts(), ["MCP (ローカル)"]);
     assert!(t.ui.get_mcp_visible());
     let id = t.id_of(0);
-    assert_eq!(t.mcp_seq(&id), 1);
+    assert_eq!(t.log().last(), Some(&format!("start_mcp:{id}:1:setup")));
 
     t.ui.invoke_button("edit".into());
     t.settle();
@@ -1815,6 +1836,107 @@ fn mcp_add_dialog_ssh_fields_and_edit() {
     assert_eq!(t.dlg().get_f_mcp_path(), "/x");
     t.press(K::Escape);
     assert_eq!(t.config_json(), json);
+}
+
+impl T {
+    /// 出ている補足の文のうち、置くものの説明。
+    fn setup_hint(&self) -> Option<String> {
+        ElementHandle::find_by_element_type_name(&self.ui, "Hint")
+            .filter_map(|h| h.accessible_label())
+            .map(|l| l.to_string())
+            .find(|l| l.contains("rv.json"))
+    }
+}
+
+#[test]
+fn mcp_setup_hint_is_shown_only_for_mcp() {
+    let t = T::new(|root| vec![mcp_ssh("s"), local(&sample_dir(root), "l")]);
+    t.open_add();
+    for i in 0..3 {
+        t.click_el(&t.radio(i));
+        t.settle();
+        assert_eq!(t.setup_hint(), None, "種別 {i}");
+    }
+    t.click_el(&t.radio(3));
+    t.settle();
+    assert!(
+        t.setup_hint()
+            .unwrap()
+            .starts_with("OK でこのコンピューターに ")
+    );
+    t.click_el(&t.radio(5));
+    t.settle();
+    assert!(t.setup_hint().unwrap().starts_with("OK で接続先に "));
+    t.press(K::Escape);
+
+    // MCP の編集は、接続先か場所を変えたときだけ置く
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    t.ui.invoke_button("edit".into());
+    t.settle();
+    assert!(t.setup_hint().unwrap().starts_with("接続先を変えると、"));
+    t.click_el(&t.radio(4));
+    t.settle();
+    assert!(t.setup_hint().unwrap().starts_with("場所を変えると、"));
+    t.press(K::Escape);
+
+    // ほかの種別から MCP に変えるときは、追加と同じ
+    t.click(t.row_pos("res-tree", 1, 80.0));
+    t.pump();
+    t.ui.invoke_button("edit".into());
+    t.settle();
+    t.click_el(&t.radio(3));
+    t.settle();
+    assert!(
+        t.setup_hint()
+            .unwrap()
+            .starts_with("OK でこのコンピューターに ")
+    );
+}
+
+/// 準備の失敗の理由 (複数行で 500 文字)。
+fn long_setup_error() -> String {
+    let head = "別の rv があります: /home/user/.local/bin/rv\n\
+                /home/user/a-very-long-path-without-any-spaces/that-goes-on-and-on/and-on/rv.json\n";
+    let rest = 500 - head.chars().count();
+    let tail: String = "消すか名前を変えてから、再接続してください。"
+        .chars()
+        .cycle()
+        .take(rest)
+        .collect();
+    format!("{head}{tail}")
+}
+
+#[test]
+fn mcp_setup_failure_is_shown_and_reconnect_is_reachable() {
+    let t = T::new(|root| vec![mcp_local(root, "claude")]);
+    t.startup();
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    let id = t.id_of(0);
+    t.mcp_state(&id, McpState::Preparing);
+    assert_eq!(t.ui.get_mcp_info().state, "準備中");
+
+    let why = long_setup_error();
+    t.mcp_event(&id, McpEvent::Setup(Err(why.clone())));
+    t.mcp_state(&id, listening());
+    let info = t.ui.get_mcp_info();
+    assert_eq!(info.state, "待ち受け中");
+    assert!(info.reason.contains(&why), "{}", info.reason);
+
+    // 最小の大きさの窓でも、下まで送れば「再接続」を押せる
+    t.ui.window()
+        .set_size(slint::LogicalSize::new(480.0, 240.0));
+    t.settle();
+    t.scroll_panel_to_end();
+    let button = ElementHandle::find_by_element_type_name(&t.ui, "Tb")
+        .last()
+        .expect("ボタンが無い");
+    let before = t.mcp_seq(&id);
+    t.click_el(&button);
+    t.settle();
+    assert_eq!(t.mcp_seq(&id), before + 1);
+    assert!(t.log().last().unwrap().ends_with(":setup"));
 }
 
 #[test]
@@ -2135,6 +2257,11 @@ fn mcp_snapshots(dir: &Path) {
         t.press(K::Return);
         shot("add-duplicate-error");
         t.press(K::Escape);
+        t.click(t.row_pos("res-tree", 1, 80.0));
+        t.pump();
+        t.ui.invoke_button("edit".into());
+        shot("edit-local");
+        t.press(K::Escape);
         // 右側
         t.click(t.row_pos("res-tree", 2, 80.0));
         t.pump();
@@ -2166,10 +2293,29 @@ fn mcp_snapshots(dir: &Path) {
         shot("panel-needs-action-dialog");
         t.press(K::Escape);
         shot("panel-needs-action");
+        // 準備中と、準備の失敗 (待ち受け中、準備待ち)
+        // 前の周の失敗の理由を消す (実際には、準備を始めるときに消える)
+        t.mcp_event(&ids[1], McpEvent::Setup(Ok(())));
+        t.mcp_state(&ids[1], McpState::Preparing);
+        shot("panel-preparing");
+        t.mcp_event(&ids[1], McpEvent::Setup(Err(long_setup_error())));
+        t.mcp_state(&ids[1], listening());
+        shot("panel-setup-failed-listening");
+        t.mcp_state(
+            &ids[1],
+            McpState::Waiting {
+                reason: "rv の設定がありません: 接続先の ~/.config/rviewer/rv.json".into(),
+            },
+        );
+        shot("panel-setup-failed-waiting");
+        t.scroll_panel_to_end();
+        shot("panel-setup-failed-waiting-end");
         // 狭い窓と、狭いリソース一覧
         t.ui.window()
             .set_size(slint::LogicalSize::new(480.0, 240.0));
         shot("narrow-panel");
+        t.scroll_panel_to_end();
+        shot("narrow-panel-end");
         t.open_add();
         t.click_el(&t.radio(3));
         shot("narrow-add");

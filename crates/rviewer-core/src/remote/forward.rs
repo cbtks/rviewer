@@ -54,8 +54,8 @@ impl fmt::Display for ForwardError {
 
 impl std::error::Error for ForwardError {}
 
-/// 接続の失敗を分ける。
-fn connect_failure(prompts: &PromptState, e: RemoteError) -> ForwardError {
+/// 接続の失敗を分ける ([`super::exec`] も使う)。
+pub(super) fn connect_failure(prompts: &PromptState, e: RemoteError) -> ForwardError {
     let retryable = matches!(
         e,
         RemoteError::ConnectError(_) | RemoteError::OperationTimeout(_) | RemoteError::Other(_)

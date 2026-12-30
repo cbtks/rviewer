@@ -1,6 +1,6 @@
 //! 外部コマンド (ssh / git など) の実行。
 //!
-//! - 標準入力は null。端末で入力させない。
+//! - 標準入力は null (バイト列を渡すのは `run_with_input` だけ)。端末で入力させない。
 //! - Windows ではコンソール窓を出さない (`CREATE_NO_WINDOW`)。
 //! - 失敗は日本語のメッセージを持つ `BackendError`。利用者の操作が要る失敗は `Interaction`。
 //!   両方を 1 つの `Result` で返したい層 (backends / remote / model) は `Failure` を使う。
@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fmt;
-use std::io::{self, Read};
-use std::process::{Command, Stdio};
+use std::io::{self, Read, Write};
+use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -137,28 +137,45 @@ fn drain(mut r: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
     })
 }
 
-/// コマンドを実行して標準出力を返す。
-///
-/// `env` が `Some` なら、その環境変数だけを子に渡す (親の環境は引き継がない)。`None` なら引き継ぐ。
-/// `timeout` を過ぎたら子を kill して `BackendError`。終了コードが 0 でなければ、
-/// `<コマンド名> が失敗しました (終了コード N): <標準エラー>` の `BackendError` (標準エラーが空なら前置きだけ)。
-pub fn run<S: AsRef<OsStr>>(
+/// [`run_with_input`] の結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    /// 終了コード。シグナルで終わったときは None。
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// 子を起動し、終了を待って、終了の状態と出力を返す。`input` があれば標準入力に渡して閉じる。
+/// 子が読まずに終わっても失敗にしない。
+fn capture<S: AsRef<OsStr>>(
     args: &[S],
     env: Option<&HashMap<String, String>>,
+    input: Option<&[u8]>,
     timeout: Duration,
-) -> Result<Vec<u8>, BackendError> {
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), BackendError> {
     let mut cmd = build(args, env)?;
     let name = args[0].as_ref().to_string_lossy().into_owned();
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().map_err(|e| spawn_error(&name, &e))?;
-    // パイプが満杯で子が止まらないよう、別スレッドで読む。
+    // パイプが満杯で子が止まらないよう、別スレッドで読み書きする。
     let out = drain(child.stdout.take().expect("piped"));
     let err = drain(child.stderr.take().expect("piped"));
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let input = input.to_vec();
+        // 読まれないまま終わると書き込みは失敗する。孫がパイプを握ると終わらないので、待たない。
+        thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
     let status = match child.wait_timeout(timeout) {
         Ok(Some(s)) => s,
         Ok(None) => {
@@ -184,7 +201,22 @@ pub fn run<S: AsRef<OsStr>>(
     };
     let stdout = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
+    Ok((status, stdout, stderr))
+}
+
+/// コマンドを実行して標準出力を返す。
+///
+/// `env` が `Some` なら、その環境変数だけを子に渡す (親の環境は引き継がない)。`None` なら引き継ぐ。
+/// `timeout` を過ぎたら子を kill して `BackendError`。終了コードが 0 でなければ、
+/// `<コマンド名> が失敗しました (終了コード N): <標準エラー>` の `BackendError` (標準エラーが空なら前置きだけ)。
+pub fn run<S: AsRef<OsStr>>(
+    args: &[S],
+    env: Option<&HashMap<String, String>>,
+    timeout: Duration,
+) -> Result<Vec<u8>, BackendError> {
+    let (status, stdout, stderr) = capture(args, env, None, timeout)?;
     if !status.success() {
+        let name = args[0].as_ref().to_string_lossy().into_owned();
         // 例: `git が失敗しました (終了コード 128): fatal: ...`。stderr が空なら前置きだけ。
         let base = std::path::Path::new(&name)
             .file_name()
@@ -202,6 +234,24 @@ pub fn run<S: AsRef<OsStr>>(
         }));
     }
     Ok(stdout)
+}
+
+/// コマンドを実行し、`input` を標準入力に渡して、終了コードと出力を返す。
+///
+/// 0 以外の終了も値として返す。`BackendError` は、起動できないときと時間切れだけ。
+/// `env`、`timeout`、Windows の窓の扱いは [`run`] と同じ。
+pub fn run_with_input<S: AsRef<OsStr>>(
+    args: &[S],
+    env: Option<&HashMap<String, String>>,
+    input: &[u8],
+    timeout: Duration,
+) -> Result<Output, BackendError> {
+    let (status, stdout, stderr) = capture(args, env, Some(input), timeout)?;
+    Ok(Output {
+        code: status.code(),
+        stdout,
+        stderr,
+    })
 }
 
 /// 外部プロセスを、rviewer から切り離して起動する (待たない)。
@@ -342,6 +392,47 @@ mod tests {
         let sid: i32 = std::fs::read_to_string(&f).unwrap().trim().parse().unwrap();
         // 新しいセッションの先頭になるので、sid は子自身の pid で、こちらの sid とは違う
         assert_ne!(sid, unsafe { libc::getsid(0) });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_with_input_passes_stdin_and_returns_nonzero() {
+        let input: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+        let out = run_with_input(&sh("cat; echo warn >&2; exit 3"), None, &input, TIMEOUT).unwrap();
+        assert_eq!(out.code, Some(3));
+        assert!(out.stdout == input);
+        assert_eq!(out.stderr, b"warn\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_with_input_ignores_unread_stdin() {
+        let input = vec![b'x'; 4_000_000];
+        let out = run_with_input(&sh("echo done"), None, &input, TIMEOUT).unwrap();
+        assert_eq!((out.code, out.stdout), (Some(0), b"done\n".to_vec()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_with_input_reports_signal_as_no_code() {
+        let out = run_with_input(&sh("kill -KILL $$"), None, b"", TIMEOUT).unwrap();
+        assert_eq!(out.code, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_with_input_timeout() {
+        let t = Instant::now();
+        let input = vec![0; 1_000_000];
+        let e = run_with_input(&sh("sleep 30"), None, &input, Duration::from_millis(200));
+        assert!(e.unwrap_err().0.starts_with("時間切れ"));
+        assert!(t.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn run_with_input_missing_command() {
+        let e = run_with_input(&["rviewer-no-such-command-xyz"], None, b"x", TIMEOUT).unwrap_err();
+        assert_eq!(e.0, "コマンドが見つかりません: rviewer-no-such-command-xyz");
     }
 
     #[test]

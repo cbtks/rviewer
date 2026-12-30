@@ -6,6 +6,7 @@
 //!
 //! - [`rv_config`]: ポートとトークン (`rv.json`) を読む。
 //! - `server`: HTTP の保護と `open_file` のツール。
+//! - `setup`: `rv` の配置と `rv --init` (準備)。
 //! - [`service`]: リソースごとの待ち受けと張り直し (専用のスレッド)。
 
 pub mod open;
@@ -13,6 +14,7 @@ pub mod policy;
 pub mod rv_config;
 mod server;
 pub mod service;
+mod setup;
 
 pub use service::{McpEvent, McpMessage, McpService, McpSink, McpState, McpTiming};
 

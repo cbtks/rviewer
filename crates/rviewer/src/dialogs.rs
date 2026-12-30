@@ -137,6 +137,7 @@ pub fn present(ui: &MainWindow, req: &Request) -> Option<Active> {
         Request::AddResource => {
             d.set_title("リソースの追加".into());
             set_form(&d, &ResourceForm::default());
+            d.set_f_mcp_edit(false);
             d.set_kind(1);
             Active::Resource {
                 orig: None,
@@ -146,6 +147,7 @@ pub fn present(ui: &MainWindow, req: &Request) -> Option<Active> {
         Request::EditResource(res) => {
             d.set_title("リソースの編集".into());
             set_form(&d, &ResourceForm::from_resource(res));
+            d.set_f_mcp_edit(res.kind == ResourceType::Mcp);
             d.set_kind(1);
             Active::Resource {
                 orig: Some(res.clone()),

@@ -21,7 +21,7 @@ use crate::osdep::{Env, Os};
 use crate::proc::{BackendError, Interaction};
 use crate::remote::RemoteOptions;
 use crate::remote::hub::Hub;
-use crate::remote::testkit::{PASSWORD, SftpEnv};
+use crate::remote::testkit::{ExecEnd, ExecMode, ExecReply, PASSWORD, SftpEnv};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef-first";
 const TOKEN2: &str = "fedcba9876543210fedcba9876543210-second";
@@ -116,7 +116,7 @@ impl Events {
         Events { tx, rx }
     }
 
-    fn sink(&self) -> McpSink {
+    pub(super) fn sink(&self) -> McpSink {
         let tx = self.tx.clone();
         Arc::new(move |m| {
             let _ = tx.send(m);
@@ -130,7 +130,7 @@ impl Events {
         m
     }
 
-    fn state(&self) -> McpState {
+    pub(super) fn state(&self) -> McpState {
         match self.next().event {
             McpEvent::State(s) => s,
             e => panic!("状態でない: {e:?}"),
@@ -259,7 +259,7 @@ impl Fx {
     }
 
     /// 鍵で入れない (パスワードだけ)。
-    fn password_only() -> Fx {
+    pub(super) fn password_only() -> Fx {
         let f = Fx::remote();
         let ssh = f.ssh();
         ssh.write_config(&format!(
@@ -274,13 +274,19 @@ impl Fx {
         self.ssh.as_ref().unwrap()
     }
 
-    fn write_config(&self, port: u16, token: &str) {
+    pub(super) fn write_config(&self, port: u16, token: &str) {
         fs::write(&self.config, config_json(port, token)).unwrap();
     }
 
     pub(super) fn start(&self, seq: u64) {
         self.service
-            .start(self.res.clone(), seq, self.events.sink());
+            .start(self.res.clone(), seq, false, self.events.sink());
+    }
+
+    /// 準備をしてから始める。
+    pub(super) fn start_setup(&self, seq: u64) {
+        self.service
+            .start(self.res.clone(), seq, true, self.events.sink());
     }
 
     /// 設定を書いて始め、待ち受けになるまで待つ。
@@ -714,7 +720,7 @@ fn system_backend_starts_and_stops() {
     backend.stop_mcp("none");
     let port = free_port();
     f.write_config(port, TOKEN);
-    backend.start_mcp(&f.res, 3, &options(), f.events.sink());
+    backend.start_mcp(&f.res, 3, false, &options(), f.events.sink());
     assert_eq!(f.events.listening(), port);
     assert!(!call(port, TOKEN, &f.file("a.txt")).0);
     backend.set_mcp_options(&OpenOptions {
@@ -727,7 +733,7 @@ fn system_backend_starts_and_stops() {
     );
     backend.stop_mcp(&f.res.id);
     assert_port_freed(port);
-    backend.start_mcp(&f.res, 4, &options(), f.events.sink());
+    backend.start_mcp(&f.res, 4, false, &options(), f.events.sink());
     assert_eq!(f.events.listening(), port);
     backend.close_all();
     assert_port_freed(port);
@@ -884,4 +890,195 @@ fn stops_with_an_error_when_retrying_cannot_help() {
         panic!("エラーでない");
     };
     assert!(reason.contains("ProxyCommand"), "{reason}");
+}
+
+// ---- 準備 ----
+
+fn reply(code: u32, stderr: &str) -> ExecMode {
+    ExecMode::Reply(ExecReply {
+        stdout: b"ignored".to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+        end: ExecEnd::Status(code),
+        before_stdin: false,
+    })
+}
+
+fn set_exec(f: &Fx, mode: ExecMode) {
+    f.ssh().knobs().lock().unwrap().exec = mode;
+}
+
+fn execs(f: &Fx) -> usize {
+    f.ssh().knobs().lock().unwrap().execs.len()
+}
+
+/// 準備中の知らせの次に、準備の結果が来る。
+fn setup_result(f: &Fx) -> Result<(), String> {
+    assert_eq!(f.events.state(), McpState::Preparing);
+    match f.events.next().event {
+        McpEvent::Setup(r) => r,
+        e => panic!("準備の結果でない: {e:?}"),
+    }
+}
+
+#[test]
+fn sets_up_once_and_not_again_on_reconnect() {
+    let f = Fx::remote();
+    set_exec(&f, reply(0, ""));
+    let port = free_port();
+    f.write_config(port, TOKEN);
+    f.start_setup(1);
+    assert_eq!(setup_result(&f), Ok(()));
+    assert_eq!(f.events.state(), McpState::Connecting);
+    assert_eq!(f.events.state(), McpState::Listening { port });
+    {
+        let knobs = f.ssh().knobs();
+        let knobs = knobs.lock().unwrap();
+        assert_eq!(knobs.execs.len(), 1);
+        assert_eq!(knobs.execs[0].command, super::setup::REMOTE_COMMAND);
+        assert!(knobs.execs[0].stdin == super::setup::RV.as_bytes());
+    }
+    f.ssh().drop_connections();
+    assert!(matches!(f.events.state(), McpState::Disconnected { .. }));
+    assert_eq!(f.events.listening(), port);
+    assert_eq!(execs(&f), 1);
+}
+
+#[test]
+fn reads_the_config_after_a_failed_setup() {
+    let silent_limit = Duration::from_secs(2);
+    for (mode, expected) in [
+        (
+            reply(127, "sh: python3: not found"),
+            "Python 3.9 以上が必要です (接続先で",
+        ),
+        (
+            reply(1, "rv: 別の rv があるので、上書きしません: /x\n"),
+            "別の rv があるので、上書きしません: /x",
+        ),
+        (ExecMode::Refuse, "拒否"),
+        (ExecMode::Silent, "時間切れ"),
+    ] {
+        let mut f = Fx::remote();
+        if matches!(mode, ExecMode::Silent) {
+            f.service = f.service.with_timing(McpTiming {
+                setup_timeout: silent_limit,
+                ..timing()
+            });
+        }
+        set_exec(&f, mode);
+        let port = free_port();
+        f.write_config(port, TOKEN);
+        f.start_setup(1);
+        let reason = setup_result(&f).unwrap_err();
+        assert!(reason.contains(expected), "{reason}");
+        assert_eq!(f.events.listening(), port);
+    }
+    // rv.json が無ければ、準備待ち。準備はやり直さない。
+    let f = Fx::remote();
+    set_exec(&f, reply(1, ""));
+    f.start_setup(1);
+    assert!(setup_result(&f).is_err());
+    assert_eq!(f.events.state(), McpState::Connecting);
+    assert!(matches!(f.events.state(), McpState::Waiting { .. }));
+    f.events.assert_quiet(Duration::from_millis(300));
+    assert_eq!(execs(&f), 1);
+}
+
+#[test]
+fn sets_up_again_after_a_lost_connection() {
+    let f = Fx::remote();
+    set_exec(&f, ExecMode::Silent);
+    let port = free_port();
+    f.write_config(port, TOKEN);
+    f.start_setup(1);
+    assert_eq!(f.events.state(), McpState::Preparing);
+    let deadline = Instant::now() + WAIT;
+    while execs(&f) == 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    set_exec(&f, reply(0, ""));
+    f.ssh().drop_connections();
+    let McpState::Disconnected { port: None, .. } = f.events.state() else {
+        panic!("切断でない");
+    };
+    assert_eq!(f.events.next().event, McpEvent::Setup(Ok(())));
+    assert_eq!(f.events.listening(), port);
+    assert_eq!(execs(&f), 2);
+}
+
+#[test]
+fn sets_up_after_the_password_and_the_host_key() {
+    let f = Fx::password_only();
+    f.ssh().clear_known_hosts();
+    set_exec(&f, reply(0, ""));
+    let port = free_port();
+    f.write_config(port, TOKEN);
+    f.start_setup(1);
+    assert_eq!(f.events.state(), McpState::Preparing);
+    let McpState::NeedsAction(Interaction::UnknownHostKey { fingerprint, .. }) = f.events.state()
+    else {
+        panic!("ホスト鍵の確認でない");
+    };
+    f.hub.accept_host_key(&f.res.id, &fingerprint);
+    f.start_setup(2);
+    assert_eq!(f.events.state(), McpState::Preparing);
+    assert_eq!(
+        f.events.state(),
+        McpState::NeedsAction(Interaction::NeedPassword { retry: false })
+    );
+    f.events.assert_quiet(Duration::from_millis(200));
+    assert_eq!(execs(&f), 0);
+    f.hub.set_password(&f.res.id, PASSWORD);
+    f.start_setup(3);
+    assert_eq!(setup_result(&f), Ok(()));
+    assert_eq!(f.events.listening(), port);
+    assert_eq!(execs(&f), 1);
+}
+
+#[test]
+fn does_not_report_setup_when_the_connection_cannot_work() {
+    let f = Fx::remote();
+    f.ssh()
+        .write_config("Host test\n  ProxyCommand none-such %h\n");
+    f.start_setup(1);
+    assert_eq!(f.events.state(), McpState::Preparing);
+    let McpState::Error { reason } = f.events.state() else {
+        panic!("エラーでない");
+    };
+    assert!(reason.contains("ProxyCommand"), "{reason}");
+    f.events.assert_quiet(Duration::from_millis(300));
+}
+
+#[test]
+fn a_running_setup_blocks_neither_others_nor_stop() {
+    let f = Fx::remote();
+    set_exec(&f, ExecMode::Silent);
+    f.start_setup(1);
+    assert_eq!(f.events.state(), McpState::Preparing);
+
+    let mut other = Resource::new(ResourceType::Mcp);
+    other.mcp_place = Some(McpPlace::Local);
+    let port = free_port();
+    // Fx::remote の手元の rv.json は RVIEWER_DIR の直下。
+    fs::write(f._tmp.path().join("rv.json"), config_json(port, TOKEN)).unwrap();
+    let events = Events::new();
+    f.service.start(other, 1, false, events.sink());
+    assert_eq!(events.listening(), port);
+
+    let started = Instant::now();
+    f.service.stop(&f.res.id);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    f.events.assert_quiet(Duration::from_millis(100));
+}
+
+#[test]
+fn places_nothing_without_setup() {
+    let f = Fx::local(timing());
+    f.listen();
+    assert!(!f.work.parent().unwrap().join(".local").exists());
+    let f = Fx::remote();
+    set_exec(&f, reply(0, ""));
+    f.listen();
+    assert_eq!(execs(&f), 0);
 }

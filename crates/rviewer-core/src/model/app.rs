@@ -26,6 +26,8 @@
 //!   `invoke_from_event_loop` で UI スレッドに移し、`Input::from(message)` で渡す。
 //! - 右側の内容は `Update.mcp_panel` で返す (`Some(Some(..))` なら出す。`Some(None)` なら消して
 //!   ファイルのツリーに戻す)。
+//! - 追加と接続先の変更の後は、待ち受けの前に準備 (`rv` の配置と `rv --init`) を頼む。起動時には
+//!   頼まない。準備の結果 (`McpEvent::Setup`) が届くまでは、始め直すたびに頼む。
 //! - 停止は待つので、仕事 (`Job`) にして返す (「読み込み中...」は出さない)。停止が終わるまで、
 //!   同じリソースは始めない (遅れた停止が、新しい待ち受けを止めないように)。
 //!
@@ -34,7 +36,7 @@
 //! 場所・メニューの切り替えは、最後の変更の 1 秒後にまとめて保存する。リソースの変更と
 //! 「テキストを開くコマンド」はすぐ保存する。時刻は `advance` で知らせる。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -391,6 +393,10 @@ pub struct App {
     /// 停止の仕事と、そのリソース。`busy` には数えない。
     mcp_stop_jobs: HashMap<JobId, String>,
     mcp_stopping: HashMap<String, McpStopping>,
+    /// 準備が要る MCP のリソース。保存しない。
+    mcp_needs_setup: HashSet<String>,
+    /// 前の準備が失敗した理由。
+    mcp_setup_errors: HashMap<String, String>,
     /// 最後に UI に渡した右側の表示。
     shown_panel: Option<McpPanel>,
     quitting: bool,
@@ -432,6 +438,8 @@ impl App {
             mcp_runs: HashMap::new(),
             mcp_stop_jobs: HashMap::new(),
             mcp_stopping: HashMap::new(),
+            mcp_needs_setup: HashSet::new(),
+            mcp_setup_errors: HashMap::new(),
             shown_panel: None,
             quitting: false,
             status: Status {
@@ -461,8 +469,13 @@ impl App {
     /// 右側に出す MCP のリソースの内容。MCP のリソースを選んでいなければ `None`。
     pub fn mcp_panel(&self) -> Option<McpPanel> {
         let res = self.res.selected_resource(&self.cfg)?;
-        (res.kind == ResourceType::Mcp)
-            .then(|| mcp::panel(res, self.mcp_runs.get(&res.id).map(|r| &r.state)))
+        (res.kind == ResourceType::Mcp).then(|| {
+            mcp::panel(
+                res,
+                self.mcp_runs.get(&res.id).map(|r| &r.state),
+                self.mcp_setup_errors.get(&res.id).map(String::as_str),
+            )
+        })
     }
 
     /// 問い合わせ `ask` が、まだ答えを待っているか (false のダイアログは出さなくてよい)。
@@ -1003,10 +1016,14 @@ impl App {
             },
         );
         self.res.set_mcp_status(rid, McpStatus::Connecting);
+        let setup = self.mcp_needs_setup.contains(rid);
+        if setup {
+            self.mcp_setup_errors.remove(rid);
+        }
         if seq != 0 {
             let options = self.open_options();
             self.backend
-                .start_mcp(&res, seq, &options, self.mcp_sink.clone());
+                .start_mcp(&res, seq, setup, &options, self.mcp_sink.clone());
         }
     }
 
@@ -1053,6 +1070,30 @@ impl App {
         }
     }
 
+    /// MCP でなくなったリソースの、準備の記録を捨てる。
+    fn forget_mcp_setup(&mut self, rid: &str) {
+        self.mcp_needs_setup.remove(rid);
+        self.mcp_setup_errors.remove(rid);
+    }
+
+    /// 準備の結果。成否に関わらず、次の開始では準備をしない。
+    fn mcp_setup_done(&mut self, rid: &str, result: Result<(), String>) {
+        self.mcp_needs_setup.remove(rid);
+        let Some(name) = self.cfg.get(rid).map(Resource::display_name) else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.mcp_setup_errors.remove(rid);
+                self.set_status(format!("{name}: rv を置きました"), false);
+            }
+            Err(why) => {
+                self.set_status(format!("{name}: {}", first_line(&why)), true);
+                self.mcp_setup_errors.insert(rid.to_owned(), why);
+            }
+        }
+    }
+
     /// 答えを待っている MCP の問い合わせを捨てる (後から答えても何もしない)。
     fn discard_mcp_asks(&mut self, rid: &str) {
         self.asks
@@ -1073,6 +1114,7 @@ impl App {
                     run.state = state;
                 }
             }
+            McpEvent::Setup(result) => self.mcp_setup_done(rid, result),
             McpEvent::Opened { name, how } => self.set_status(how.status_text(&name), false),
             // 頼んだのは利用者の操作とは限らないので、ダイアログは出さない。
             McpEvent::Refused(why) | McpEvent::Failed(why) => {
@@ -1421,6 +1463,9 @@ impl App {
 
     fn resource_added(&mut self, res: Resource) {
         let id = res.id.clone();
+        if res.kind == ResourceType::Mcp {
+            self.mcp_needs_setup.insert(id.clone());
+        }
         self.cfg.add(res);
         self.save_now();
         self.repopulate(Some(&id));
@@ -1450,10 +1495,15 @@ impl App {
         } else {
             if was_mcp {
                 self.unlisten(&id, false);
+                self.forget_mcp_setup(&id);
             }
             if connection_changed {
                 self.backend.drop_resource(&id);
             }
+        }
+        // 種別を MCP に変えたときも含む。
+        if is_mcp && connection_changed {
+            self.mcp_needs_setup.insert(id.clone());
         }
         self.save_now();
         self.clear_view(String::new());
@@ -1472,6 +1522,7 @@ impl App {
         self.cfg.remove(id);
         if was_mcp {
             self.unlisten(id, true);
+            self.forget_mcp_setup(id);
         } else {
             self.backend.drop_resource(id);
         }
@@ -1682,6 +1733,13 @@ impl App {
     /// 選んでいる MCP のリソースの待ち受けを始め直す。
     fn reconnect(&mut self) {
         if let Some(s) = self.selected_resource() {
+            let waiting = matches!(
+                self.mcp_runs.get(&s.id).map(|r| &r.state),
+                Some(McpState::Waiting { .. })
+            );
+            if waiting || self.mcp_setup_errors.contains_key(&s.id) {
+                self.mcp_needs_setup.insert(s.id.clone());
+            }
             self.listen(&s.id); // MCP 以外は何もしない
         }
     }

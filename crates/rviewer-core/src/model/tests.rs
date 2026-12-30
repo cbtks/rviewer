@@ -188,12 +188,13 @@ impl Backend for TestBackend {
     fn drop_resource(&self, res_id: &str) {
         self.log.lock().unwrap().push(format!("drop:{res_id}"));
     }
-    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, sink: McpSink) {
+    fn start_mcp(&self, res: &Resource, seq: u64, setup: bool, _: &OpenOptions, sink: McpSink) {
         *self.sink.lock().unwrap() = Some(sink);
-        self.log
-            .lock()
-            .unwrap()
-            .push(format!("start_mcp:{}:{seq}", res.id));
+        self.log.lock().unwrap().push(format!(
+            "start_mcp:{}:{seq}{}",
+            res.id,
+            if setup { ":setup" } else { "" }
+        ));
     }
     fn stop_mcp(&self, res_id: &str) {
         self.log.lock().unwrap().push(format!("stop_mcp:{res_id}"));
@@ -1875,6 +1876,11 @@ fn start_log(res: &Resource, seq: u64) -> String {
     format!("start_mcp:{}:{seq}", res.id)
 }
 
+/// 準備を頼んだ開始。
+fn setup_log(res: &Resource, seq: u64) -> String {
+    format!("{}:setup", start_log(res, seq))
+}
+
 fn stop_log(res: &Resource) -> String {
     format!("stop_mcp:{}", res.id)
 }
@@ -2084,7 +2090,7 @@ fn add_starts_and_delete_stops_then_drops_connection() {
     let mut h = H::new(vec![]);
     let res = mcp_res();
     let u = h.input(Input::ResourceAdded(res.clone()));
-    assert_eq!(h.take_log(), [start_log(&res, 1)]);
+    assert_eq!(h.take_log(), [setup_log(&res, 1)]);
     assert_eq!(u.mcp_panel.unwrap().unwrap().res_id, res.id);
     assert_eq!(h.secondary(&res), "MCP: 接続中");
 
@@ -2153,7 +2159,7 @@ fn editing_the_target_stops_drops_then_starts() {
         h.pump();
         assert_eq!(
             h.take_log(),
-            [stop_log(&res), drop_log(&res), start_log(&res, 2)]
+            [stop_log(&res), drop_log(&res), setup_log(&res, 2)]
         );
     }
 }
@@ -2180,7 +2186,7 @@ fn late_stop_never_kills_a_newer_start() {
     h.run(jobs.remove(0));
     assert_eq!(
         h.take_log(),
-        [stop_log(&res), drop_log(&res), start_log(&res, 2)]
+        [stop_log(&res), drop_log(&res), setup_log(&res, 2)]
     );
     assert!(h.jobs.is_empty());
 }
@@ -2211,7 +2217,7 @@ fn changing_the_kind_stops_and_coming_back_waits_for_the_stop() {
     h.edit(&res);
     assert_eq!(h.take_log(), [drop_log(&res)]);
     h.pump();
-    assert_eq!(h.take_log(), [stop_log(&res), start_log(&res, 2)]);
+    assert_eq!(h.take_log(), [stop_log(&res), setup_log(&res, 2)]);
 }
 
 #[test]
@@ -2376,4 +2382,148 @@ fn open_results_go_to_the_status_bar_without_dialogs() {
         assert!(h.app.status().error && !h.app.status().text.contains('\n'));
     }
     assert!(h.requests.is_empty() && h.jobs.is_empty());
+}
+
+/// 準備の結果を届ける。
+fn setup_failed(why: &str) -> McpEvent {
+    McpEvent::Setup(Err(why.to_owned()))
+}
+
+#[test]
+fn setup_is_requested_until_its_result_arrives() {
+    let mut h = H::new(vec![]);
+    let res = mcp_res();
+    h.input(Input::ResourceAdded(res.clone()));
+    h.take_log();
+    h.mcp_state(&res, 1, McpState::Preparing);
+    assert_eq!(h.secondary(&res), "MCP: 準備中");
+    assert!(h.panel().guide.contains("置いています"));
+    // 操作待ち、切断、エラーの後の始め直しでも、準備する。
+    h.mcp_state(&res, 1, need_password());
+    let ask = h.take_asks()[0];
+    h.input(Input::Password {
+        ask,
+        password: Some("pw".into()),
+    });
+    assert_eq!(h.take_log()[1..], [setup_log(&res, 2)]);
+    for (seq, state) in [
+        McpState::Disconnected {
+            reason: "x".into(),
+            port: None,
+        },
+        McpState::Error { reason: "x".into() },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let seq = seq as u64 + 2;
+        h.mcp_state(&res, seq, state);
+        h.input(Input::Command(Command::Reconnect));
+        assert_eq!(h.take_log(), [setup_log(&res, seq + 1)]);
+    }
+    // 古い知らせは捨てる。
+    let u = h.event(&res, 3, McpEvent::Setup(Ok(())));
+    assert!(u.status.is_none());
+    h.input(Input::Command(Command::Reconnect));
+    assert_eq!(h.take_log(), [setup_log(&res, 5)]);
+
+    let u = h.event(&res, 5, McpEvent::Setup(Ok(())));
+    assert!(u.requests.is_empty() && u.jobs.is_empty());
+    assert_eq!(h.app.status().text, "m: rv を置きました");
+    assert!(!h.app.status().error);
+    h.mcp_state(&res, 5, McpState::Listening { port: 1 });
+    h.input(Input::Command(Command::Reconnect));
+    assert_eq!(h.take_log(), [start_log(&res, 6)]);
+}
+
+#[test]
+fn setup_failure_is_shown_and_reconnect_tries_again() {
+    let (mut h, res) = H::mcp();
+    h.take_log();
+    h.select_res(&res);
+    // 準備を頼んでいなくても、準備待ちの「再接続」は準備する。
+    h.mcp_state(
+        &res,
+        1,
+        McpState::Waiting {
+            reason: "rv の設定がありません: /d".into(),
+        },
+    );
+    h.input(Input::Command(Command::Reconnect));
+    assert_eq!(h.take_log(), [setup_log(&res, 2)]);
+
+    let u = h.event(&res, 2, setup_failed("別の rv があります\n詳細"));
+    assert!(u.requests.is_empty() && u.jobs.is_empty());
+    assert_eq!(h.app.status().text, "m: 別の rv があります");
+    assert!(h.app.status().error);
+    let failed = "準備に失敗しました: 別の rv があります\n詳細";
+    assert_eq!(u.mcp_panel.unwrap().unwrap().reason, failed);
+
+    h.mcp_state(&res, 2, McpState::Listening { port: 1 });
+    assert_eq!(h.panel().reason, failed);
+    assert!(h.panel().guide.contains("もう一度置きます"));
+    h.mcp_state(
+        &res,
+        2,
+        McpState::Waiting {
+            reason: "場所".into(),
+        },
+    );
+    assert_eq!(h.panel().reason, format!("{failed}\n場所"));
+
+    // 名前とフォルダの変更では、理由を保ち、準備しない。
+    let mut edited = res.clone();
+    edited.name = "n".into();
+    h.edit(&edited);
+    edited.path = "/srv".into();
+    h.edit(&edited);
+    assert_eq!(h.take_log(), [start_log(&res, 3)]);
+    assert_eq!(h.panel().reason, failed);
+
+    // 待ち受け中でも、失敗の後の F5 は準備する。始めたら理由を消す。
+    h.mcp_state(&res, 3, McpState::Listening { port: 1 });
+    h.key(KeyCode::F5);
+    assert_eq!(h.take_log(), [setup_log(&res, 4)]);
+    assert!(h.panel().reason.is_empty());
+}
+
+#[test]
+fn folder_edit_and_startup_keep_the_setup_mark_as_it_is() {
+    let (mut h, mut res) = H::mcp();
+    assert_eq!(h.take_log(), [start_log(&res, 1)]);
+    res.path = "/srv".into();
+    h.edit(&res);
+    assert_eq!(h.take_log(), [start_log(&res, 2)]);
+
+    let mut h = H::new(vec![]);
+    h.input(Input::ResourceAdded(res.clone()));
+    h.take_log();
+    res.name = "n".into();
+    h.edit(&res);
+    res.path = "~".into();
+    h.edit(&res);
+    assert_eq!(h.take_log(), [setup_log(&res, 2)]);
+}
+
+#[test]
+fn delete_or_kind_change_during_setup_forgets_it() {
+    for delete in [false, true] {
+        let mut h = H::new(vec![]);
+        let res = mcp_res();
+        h.input(Input::ResourceAdded(res.clone()));
+        h.mcp_state(&res, 1, McpState::Preparing);
+        if delete {
+            h.input(Input::RemoveConfirmed(res.id.clone()));
+        } else {
+            let mut other = local("/x");
+            other.id = res.id.clone();
+            h.backend.set_view(&res.id, tree_view());
+            h.edit(&other);
+        }
+        h.pump();
+        let status = h.app.status().clone();
+        let u = h.event(&res, 1, setup_failed("x"));
+        assert!(u.status.is_none() && u.mcp_panel.is_none());
+        assert_eq!(h.app.status(), &status);
+    }
 }

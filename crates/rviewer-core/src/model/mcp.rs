@@ -13,6 +13,7 @@ pub enum McpStatus {
     /// 始める前 (`Input::Startup` の前)。
     Stopped,
     Connecting,
+    Preparing,
     Waiting,
     Listening,
     Disconnected,
@@ -25,6 +26,7 @@ impl McpStatus {
         match self {
             McpStatus::Stopped => "停止中",
             McpStatus::Connecting => "接続中",
+            McpStatus::Preparing => "準備中",
             McpStatus::Waiting => "準備待ち",
             McpStatus::Listening => "待ち受け中",
             McpStatus::Disconnected => "切断",
@@ -37,6 +39,7 @@ impl McpStatus {
         match state {
             None => McpStatus::Stopped,
             Some(McpState::Connecting) => McpStatus::Connecting,
+            Some(McpState::Preparing) => McpStatus::Preparing,
             Some(McpState::Waiting { .. }) => McpStatus::Waiting,
             Some(McpState::Listening { .. }) => McpStatus::Listening,
             Some(McpState::Disconnected { .. }) => McpStatus::Disconnected,
@@ -67,7 +70,12 @@ pub struct McpPanel {
     pub guide: String,
 }
 
-pub(super) fn panel(res: &Resource, state: Option<&McpState>) -> McpPanel {
+/// `setup_error` は、前の準備が失敗した理由。
+pub(super) fn panel(
+    res: &Resource,
+    state: Option<&McpState>,
+    setup_error: Option<&str>,
+) -> McpPanel {
     let status = McpStatus::of(state);
     let port = match state {
         Some(McpState::Listening { port }) => Some(*port),
@@ -88,9 +96,19 @@ pub(super) fn panel(res: &Resource, state: Option<&McpState>) -> McpPanel {
         }
         _ => String::new(),
     };
+    let reason = match setup_error {
+        Some(e) if reason.is_empty() => format!("準備に失敗しました: {e}"),
+        Some(e) => format!("準備に失敗しました: {e}\n{reason}"),
+        None => reason,
+    };
     let guide = match status {
+        McpStatus::Preparing => "rv と SKILL を置いています。",
         McpStatus::Waiting => {
-            "Claude Code が動くコンピューターで rv --init を実行してください。実行すると、自動で待ち受けを始めます。"
+            "「再接続」を押すと、rv を置き直して初期化します。手で行うなら、Claude Code が動くコンピューターで \
+             rv --init を実行してください (実行すると、自動で待ち受けを始めます)。"
+        }
+        McpStatus::Listening if setup_error.is_some() => {
+            "原因を直してから「再接続」を押すと、もう一度置きます。"
         }
         McpStatus::Disconnected => "自動で接続し直します。",
         McpStatus::NeedsAction => "「再接続」を押すと、もう一度尋ねます。",

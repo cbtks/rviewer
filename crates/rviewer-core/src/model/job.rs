@@ -111,8 +111,16 @@ pub trait Backend: Send + Sync {
     /// リソースの SSH の接続とパスワードを捨てる (編集・削除のとき)。
     fn drop_resource(&self, res_id: &str);
     /// MCP のリソースの待ち受けを始める (動いていれば始め直す)。待たない。状態と結果は `sink` に
-    /// `seq` を付けて知らせる ([`McpSink`] は別のスレッドから呼ばれる)。
-    fn start_mcp(&self, res: &Resource, seq: u64, options: &OpenOptions, sink: McpSink);
+    /// `seq` を付けて知らせる ([`McpSink`] は別のスレッドから呼ばれる)。`setup` なら、先に準備
+    /// (`rv` の配置と `rv --init`) をする。
+    fn start_mcp(
+        &self,
+        res: &Resource,
+        seq: u64,
+        setup: bool,
+        options: &OpenOptions,
+        sink: McpSink,
+    );
     /// 待ち受けを止め、ポートが空くまで待つ (最大 3 秒)。戻った後は、そのリソースの知らせは来ない。
     fn stop_mcp(&self, res_id: &str);
     /// MCP から開くときの設定 (`memo_command` と Markdown)。全部のリソースで共通。
@@ -338,10 +346,17 @@ impl Backend for SystemBackend {
         hub::drop_resource(res_id);
     }
 
-    fn start_mcp(&self, res: &Resource, seq: u64, options: &OpenOptions, sink: McpSink) {
+    fn start_mcp(
+        &self,
+        res: &Resource,
+        seq: u64,
+        setup: bool,
+        options: &OpenOptions,
+        sink: McpSink,
+    ) {
         let mcp = self.mcp();
         mcp.set_options(options.clone());
-        mcp.start(res.clone(), seq, sink);
+        mcp.start(res.clone(), seq, setup, sink);
     }
 
     fn stop_mcp(&self, res_id: &str) {

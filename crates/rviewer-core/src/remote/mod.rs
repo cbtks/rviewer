@@ -6,6 +6,7 @@
 //! 保護操作、worker は持たない。
 //!
 //! - [`forward`] は、リモート ポート転送。閲覧の接続とは別に、SFTP を開かない接続を張る。
+//! - [`exec`] は、コマンドの実行 (rviewer で足した)。これも別の接続を使う。
 //! - [`RemoteManager`] が接続のプールを持つ。キーは `(host 小文字, user, port or 22)` (config で解決する前の字面)。
 //!   rviewer では、リソースごとに 1 つ作る ([`hub`])。
 //! - 非同期の関数で、tokio の current_thread のランタイムの上で使う。同期の View からは [`hub::Hub`] 越しに呼ぶ
@@ -39,6 +40,9 @@ use crate::sshconfig::{self, SshConfigError};
 
 mod auth;
 mod connect;
+pub mod exec;
+#[cfg(test)]
+mod exec_tests;
 pub mod forward;
 #[cfg(test)]
 mod forward_tests;

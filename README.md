@@ -6,11 +6,11 @@
 ひとつの一覧で管理し、ツリーで中身を見るためのビューアです。
 [xviewer](https://github.com/cbtks/xviewer) (Python + tkinter) を、Rust と [Slint](https://slint.dev/) で作り直したものです。
 Ubuntu (Wayland / X11) と Windows 11 で動きます。
-SSH 先などの Claude Code に頼んで、ファイルを手元の画面に開くこともできます (「Claude Code から頼んで開く」)。
+SSH 先などの Claude Code に頼んで、ファイルを手元の画面に開くこともできます (「Claude Code から頼んで開く」)。そのためのリソースを追加すると、Claude Code が動くコンピューターにコマンド `rv` などを置きます。
 
 ## 必要なもの
 
-Windows で Microsoft Store 版を使うときは、Rust などのビルドの道具は要りません (git のリポジトリを見るなら git コマンドは要ります)。
+Windows で Microsoft Store 版を使うときは、Rust などのビルドの道具は要りません (git のリポジトリを見るなら git コマンドは要ります。Claude Code から頼んで開くなら、Claude Code が動くコンピューターに Python が要ります)。
 
 | もの | 用途 | 必須か |
 |---|---|---|
@@ -19,7 +19,7 @@ Windows で Microsoft Store 版を使うときは、Rust などのビルドの�
 | git コマンド | git リポジトリの参照 | git を使うなら必須 (Windows は Git for Windows) |
 | ssh コマンド (OpenSSH) | SSH の `ssh` コマンド版 | 任意。SSH の既定はライブラリ版 (russh) で、`ssh` コマンドは要らない。`~/.ssh/config` に ProxyCommand があるホストと、`RVIEWER_SSH=openssh` のときだけ使う |
 | xmemo ([rmemo](https://github.com/cbtks/rmemo)) | テキスト ファイルを開くエディタ | 任意。Windows の Microsoft Store 版の xmemo は 1.1.0 から使える。SSH のファイルをサーバー上で編集するには、引数の `/ssh:` に対応した版 (1.1.0 より後) が要る。無ければ Windows はメモ帳、Ubuntu は関連付けられたアプリ |
-| Python 3.9 以上 | コマンド `rv` (Claude Code から頼んで開く) | 任意。`rv` を実行するコンピューター (Claude Code が動くほう) に要る |
+| Python 3.9 以上 | Claude Code から頼んで開く (コマンド `rv` と、その準備) | 任意。Claude Code が動くコンピューターに要る。コマンド名は、Linux と SSH 先が `python3`、Windows の手元が `python` |
 | xdg-desktop-portal | 「参照...」のフォルダ選択 (Ubuntu) | 任意。GNOME なら入っている。無くても、フォルダは入力欄に直接書ける |
 | mingw-w64 (`gcc-mingw-w64-x86-64`) | Linux から Windows 向けにクロス ビルドするときと、`make check-windows` | 任意。リソース (アイコンとバージョン情報) の埋め込みに使う `windres` は、一緒に入る binutils にある |
 
@@ -133,7 +133,7 @@ make check-windows        # ビルドせずに、check と clippy だけを行�
 - ローカル ディレクトリ: フォルダ。「参照...」で OS のフォルダ選択を開けます。フォルダが無いときは「このまま登録しますか?」と確かめます。
 - リモート ディレクトリ (SSH): 接続先 (`user@host` や `~/.ssh/config` の Host 名)、ポート (1 から 65535。空なら `~/.ssh/config` の `Port`、無ければ 22)、フォルダ (空なら `~`)。
 - git リポジトリ: URL (`https://github.com/owner/repo.git`、`git@gitlab.com:group/repo.git` など)。入力すると、`判定: GitHub / https / github.com` のように、サービス、プロトコル、ホストを下に出します。
-- MCP (Claude Code から開く): 待ち受ける場所と、開いてよいフォルダ。「Claude Code から頼んで開く」を見てください。
+- MCP (Claude Code から開く): 待ち受ける場所と、開いてよいフォルダ。OK を押すと、Claude Code が動くコンピューターに `rv` などを置きます。「Claude Code から頼んで開く」を見てください。
 - 表示名: 空にすると自動で決めます。ローカルはフォルダ名、SSH は `ホスト:フォルダ名` (フォルダが空なら `ホスト:~`)、git はリポジトリ名、MCP は `MCP (ローカル)` か `MCP (接続先)` です。
 
 入力に誤りがあるときは、ダイアログの中に赤字で出ます。
@@ -186,7 +186,7 @@ make check-windows        # ビルドせずに、check と clippy だけを行�
   - テキストかどうかは、拡張子とファイル名で決め、分からないときは先頭を読んで判断します (BOM があればテキスト、NUL があればテキストでなく、UTF-8 / Shift_JIS (cp932) / EUC-JP で読めればテキスト)。
 - テキスト以外: 拡張子に関連付けられたアプリで開きます (Windows は ShellExecute、Ubuntu は `xdg-open`)。
 
-SSH や git のファイルは、手元のキャッシュに元の名前で取り寄せてから開きます。開いた先で編集しても元には反映されません (閲覧用です)。ただし、SSH のテキストを xmemo で開くときは、次のとおりサーバーのファイルを直接開きます。
+SSH や git のファイルは、手元のキャッシュに元の名前で取り寄せてから開きます。開いた先で編集しても元には反映されません (閲覧用です)。ただし、SSH のテキストを xmemo で開くときは、次のとおりサーバーのファイルを直接開きます。また、「MCP」のリソースを追加したときなどは、`rv` などのファイルを置きます (「Claude Code から頼んで開く」の「始め方」)。
 
 #### SSH のテキストを xmemo で編集する
 
@@ -226,17 +226,65 @@ SSH や git のファイルは、手元のキャッシュに元の名前で取�
 
 Claude Code に「README.md を rviewer で表示して」と頼むと、そのファイルが手元の画面で開きます。rviewer の「MCP」のリソースが 127.0.0.1 のポートで待ち受け、Claude Code が動くコンピューターに置くコマンド `rv` が、そこに開くよう頼みます。開くだけで、ファイルの中身は Claude Code に返りません。
 
-### 始め方 (Windows の rviewer と、SSH 先の Linux の Claude Code)
+### 始め方
 
-1. Linux に `rv` を入れます。Python 3.9 以上が要ります。リポジトリがあれば `make install-rv` (`~/.local/bin/rv`。削除は `make uninstall-rv`)、無ければ [`tools/rv/rv`](tools/rv/rv) の 1 ファイルを `PATH` の通った場所に写して、`chmod +x` します。
-2. Linux で `rv --init` を実行します。設定 (`rv.json`) を作り、Claude Code の SKILL (`~/.claude/skills/rv/SKILL.md`) を置くかを尋ねます。
-3. Windows の rviewer で、リソースを追加します。種別は「MCP (Claude Code から開く)」、場所は「リモート (SSH)」、接続先とポート (SSH のポート) は SSH のリソースと同じ書き方です。フォルダは開いてよいフォルダ (初期値は `~`) で、この下のファイルだけを開きます。
-4. リソースを選ぶと、右に状態が出ます。「待ち受け中」になれば使えます。
-5. Claude Code に「〇〇 を rviewer で表示して」と頼みます。端末から `rv <ファイル>...` を実行しても開きます。
+Claude Code が動くコンピューターに、Python 3.9 以上が必要です (Linux と SSH 先は `python3`、Windows の手元は `python` で実行できること)。`rv` を前もって置く必要はありません。
+
+1. rviewer で、リソースを追加します。種別は「MCP (Claude Code から開く)」です。
+   - Claude Code が SSH 先の Linux で動くなら、場所は「リモート (SSH)」にして、接続先とポート (SSH のポート) を SSH のリソースと同じ書き方で入れます。
+   - rviewer と同じコンピューターで動くなら、場所は「ローカル」にします。
+   - フォルダは開いてよいフォルダ (初期値は `~`) で、この下のファイルだけを開きます。
+2. OK を押すと、rviewer が `rv` を置いて初期化します。リソースを選ぶと、右に状態が出ます。「準備中」の後、「待ち受け中」になれば使えます。
+3. Claude Code に「〇〇 を rviewer で表示して」と頼みます。端末から `rv <ファイル>...` を実行しても開きます (Windows の PowerShell では `python "$HOME\.local\bin\rv" <ファイル>...`)。
+
+#### 準備で行うこと
+
+次のときに、rviewer は Claude Code が動くコンピューターで Python を実行して、下のファイルを置きます (SSH では、SSH でコマンドを実行します)。確認のダイアログは出ません。起動時には行いません。
+
+- MCP のリソースを追加したとき。
+- 編集で、接続先、ポート、待ち受ける場所を変えたときと、種別を MCP に変えたとき (名前やフォルダだけの変更では行いません)。
+- 「準備待ち」のときか、準備に失敗した後に、「再接続」(F5) を押したとき。
+
+| 置くもの | 場所 | すでにあるとき |
+|---|---|---|
+| コマンド `rv` | `~/.local/bin/rv` (Windows は `%USERPROFILE%\.local\bin\rv`) | この `rv` なら、rviewer が持つものに置き換えます (版は比べないので、古い rviewer で準備すると古い `rv` に戻ります)。この `rv` へのシンボリック リンクは、変えずに使います。別の `rv` は変えません (準備は失敗します) |
+| 設定 `rv.json` | 「rv の設定」のとおり | ポート、トークン、拡張子は変えません (ほかの利用者が読める権限は 0600 に直します) |
+| Claude Code の SKILL | `~/.claude/skills/rv/SKILL.md` (`CLAUDE_CONFIG_DIR` があれば、その下の `skills/rv/`) | 内容が違うものは残します (準備は失敗と出ます) |
+
+rviewer を新しくしても、置いた `rv` は自動では更新されません。更新するには、MCP のリソースを削除して、追加し直します。
+
+#### うまくいかないとき
+
+準備に失敗すると、理由が右側とステータス バーに出ます。`rv.json` が前からあれば、失敗しても待ち受けます。原因を直して「再接続」を押すと、もう一度準備します。
+
+- **Python が無い、古い**: Python 3.9 以上を入れてください。SSH 先の `python3` は、対話しないシェルの `PATH` で探すので、pyenv などで入れたものは見つからないことがあります。
+- **別の `rv` がある**: `~/.local/bin/rv` を別の名前に移してから、「再接続」を押します。
+- **内容の違う SKILL がある**: 書き換えた SKILL、前の版の SKILL、Windows で別の場所の `rv` から置いた SKILL などです。新しいものにするなら、SKILL を別の名前に移してから「再接続」を押します。
+- **端末や Claude Code で `rv` が見つからない**: `~/.local/bin` が無かった環境では、作った直後は `PATH` に入っていません。ログインし直すか、`PATH` に足してください (rviewer は `PATH` を変えません)。
+- **SSH 先でコマンドを実行できない** (`ForceCommand` で制限しているなど): 下の「手で置く」を行ってください。
+- **「準備待ち」のまま**: 画面に出る場所と、`rv --init` が表示する場所が同じかを確かめてください (`RVIEWER_DIR` を使うときは、rviewer、`rv`、Claude Code で同じ値にします。SSH 先では使わないでください)。Windows で Microsoft Store 版の Python を使うと、`rv.json` が rviewer から見えない場所にできる可能性があります (確かめていません)。python.org などの Python を試してください。
+
+#### 手で置く
+
+準備が使えないときは、Claude Code が動くコンピューターで、次のように置きます。
+
+1. `rv` を置きます。リポジトリがあれば `make install-rv` (`~/.local/bin/rv`。削除は `make uninstall-rv`)、無ければ [`tools/rv/rv`](tools/rv/rv) の 1 ファイルを `PATH` の通った場所に写して、`chmod +x` します。`python3 rv --install` なら、`~/.local/bin` に置いて、次の手順も行います (SKILL は尋ねずに置きます)。
+2. `rv --init` を実行します。設定 (`rv.json`) を作り、Claude Code の SKILL を置くかを尋ねます。「準備待ち」の rviewer は、`rv.json` ができると自動で待ち受けます。
+
+Windows では `make` を使わず、`rv` を写して `python <rv の場所> --install` か `--init` を実行します。
+
+#### 消し方
+
+リソースを削除しても、rviewer をアンインストールしても、`rv`、`rv.json`、SKILL は残ります。要らなければ、次のものを削除してください。
+
+- `~/.local/bin/rv`
+- `rv.json` (場所は「rv の設定」。同じフォルダにはほかの設定もあるので、このファイルだけを削除します)
+- `~/.claude/skills/rv/` (`CLAUDE_CONFIG_DIR` があれば、その下)
+
+### 待ち受けと状態
 
 MCP のリソースは、rviewer の起動と同時に待ち受けを始めます (選んでいなくても構いません)。開いた結果と断った理由は、ステータス バーにも出ます。
 
-- 同じコンピューターの Claude Code から使うときは、場所を「ローカル」にします。Windows では `make` を使わず、`rv` を好きな場所に写して `python <rv の場所> --init` を実行します。`RVIEWER_DIR` を使うときは、rviewer、`rv`、Claude Code で同じ値にします。
 - 追加できるのは、ローカルが 1 つ、SSH は接続先ごとに 1 つです。
 - パスワードや未知のホスト鍵の確認が要るときは、rviewer にダイアログが出ます。ファイルを開く途中で出たときは、答えた後に、もう一度頼んでください。
 
@@ -244,8 +292,9 @@ MCP のリソースは、rviewer の起動と同時に待ち受けを始めま�
 
 | 状態 | 意味 |
 |---|---|
+| 準備中 | `rv` を置いて、`rv --init` を実行しています |
 | 接続中 | 開始か、接続し直しの途中 |
-| 準備待ち | `rv.json` がありません。`rv --init` を実行すると、自動で待ち受けます。変わらないときは、画面に出る場所と、`rv --init` が表示した場所が同じかを確かめてください (`RVIEWER_DIR` を使うときは、両方で同じ値にします) |
+| 準備待ち | `rv.json` がありません。「再接続」を押すと、`rv` を置き直して初期化します。手で `rv --init` を実行しても、自動で待ち受けます |
 | 待ち受け中 | 使えます |
 | 切断 | 通信の失敗、ポートが使用中など。1 秒から 60 秒まで間隔を延ばしながら、自動で接続し直します |
 | 操作待ち | パスワードか未知のホスト鍵の確認が要ります。取り消したときは「再接続」で尋ね直します |
@@ -282,7 +331,7 @@ SSH 先のファイルは、手元に取り寄せた写しを開きます (編�
 
 `rv` は Claude Code の設定を書き換えません。
 
-- 許可を尋ねられないようにするには、設定の `permissions.allow` に `Skill(rv)` と `Bash(rv *)` を足します (Windows では、`rv --init` が表示するものを足します)。
+- 許可を尋ねられないようにするには、設定の `permissions.allow` に `Skill(rv)` と `Bash(rv *)` を足します。Windows では、足すものが違います。端末で `python "$HOME\.local\bin\rv" --init` を実行すると表示されます (設定は変わりません。手で `rv` を別の場所に置いたときは、その場所を指定します)。
 - Claude Code のサンドボックスを有効にしていると、Linux では `rv` が 127.0.0.1 に届きません。`sandbox.excludedCommands` に `rv *` を足してください。
 
 ### 制限と注意
@@ -344,7 +393,7 @@ Store 版 (MSIX のパッケージとして動く版) は、`%LOCALAPPDATA%\Pack
 | キャッシュ | `Local\rviewer\cache\` |
 | データ (`mermaid.min.js`、`error.log`) | `Local\rviewer\` |
 
-アンインストールすると、すべて消えます (`rv` の `rv.json` は残ります)。環境変数 `RVIEWER_DIR` があれば、どちらの版もそちらを優先します (その場所のものは、アンインストールしても残ります)。
+アンインストールすると、すべて消えます (MCP の準備で置いた `rv`、`rv.json`、SKILL は残ります)。環境変数 `RVIEWER_DIR` があれば、どちらの版もそちらを優先します (その場所のものは、アンインストールしても残ります)。
 
 自分でビルドした版の設定は引き継ぎません。使いたいときは、Store 版を 1 回起動して終了し、PowerShell で `config.json` を写します (Store 版の設定は上書きされます)。
 
