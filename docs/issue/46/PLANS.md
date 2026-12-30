@@ -325,6 +325,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 2026-12-30 S9: 隔離した環境で起動するスクリプトを用意し、利用者に画面の確認を依頼した (結果待ち)
 - 2026-12-30 S10: `README.md`、`PRIVACY.md`、`STORE.md`、`CLAUDE.md` を更新した。`rv` のテスト 43 件と cargo のテスト全件が通った。`SKILL_TEMPLATE` を変えた版では、前の版の SKILL が「内容の違う SKILL」になり、準備が失敗と出る (README に書いた)
 - 2026-12-30 S11: 利用者の承認を得て、push と PR の作成を行った。S9 の画面の確認の結果は、まだ受け取っていない
+- 2026-12-30 S11: PR #48 (https://github.com/cbtks/rviewer/pull/48) を作った。CI は 3 つとも通った (Windows は rviewer 82 件、rviewer-core 532 件、`rv` 43 件のうち 10 件は飛ばす)。Windows 11 の実機での確認を利用者に依頼した
 
 ## 改訂履歴
 
