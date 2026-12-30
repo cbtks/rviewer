@@ -270,7 +270,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - `CLAUDE.md`: モジュールの表 (`proc`、`remote`、`mcp`、`model`)、`tools/rv` (`--install`、`rviewer-core` に埋め込まれること)、「守ること」(SSH 先で実行するのは固定の 1 行だけ)、rmemo の表 (`testkit` など)
 - 完了条件: 記載が実装と一致している。`make test` が通る
 
-### S11. PR 発行と Windows 11 の実機での確認  [ ] 未着手
+### S11. PR 発行と Windows 11 の実機での確認  [~] 実行中
 - 担当: メイン、利用者
 - 依存: S10
 - 作業:
@@ -324,6 +324,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - S10 で行う: `PRIVACY.md`、`CLAUDE.md`、`README.md`、`STORE.md` の更新
 - 2026-12-30 S9: 隔離した環境で起動するスクリプトを用意し、利用者に画面の確認を依頼した (結果待ち)
 - 2026-12-30 S10: `README.md`、`PRIVACY.md`、`STORE.md`、`CLAUDE.md` を更新した。`rv` のテスト 43 件と cargo のテスト全件が通った。`SKILL_TEMPLATE` を変えた版では、前の版の SKILL が「内容の違う SKILL」になり、準備が失敗と出る (README に書いた)
+- 2026-12-30 S11: 利用者の承認を得て、push と PR の作成を行った。S9 の画面の確認の結果は、まだ受け取っていない
 
 ## 改訂履歴
 
