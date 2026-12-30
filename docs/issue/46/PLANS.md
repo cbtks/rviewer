@@ -219,7 +219,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - テスト: 何も無い状態から、本物の `rv` で待ち受け中になり、続けて `rv <ファイル>` で開ける (ローカルと、testkit の SSH)。表の失敗ごとの動き。パスワードを答えた後に準備からやり直す。`setup` が false なら何も置かない。知らせにトークンが出ない。埋め込んだ `rv` に CR が無い。リモートに渡すコマンドが固定の 1 行である
 - 完了条件: `cargo test -p rviewer-core mcp::`、`make lint`、`make check-windows` が通る
 
-### S6. 状態機械  [~] 実行中
+### S6. 状態機械  [x] 完了
 - 担当: general-purpose
 - 依存: S5
 - 対象: `core/model/app.rs`、`core/model/mcp.rs`、`core/model/tests.rs`
@@ -231,7 +231,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - テスト: 追加、編集 (名前だけ、フォルダだけ、接続先、種別)、起動時、状態ごとの「再接続」で、`setup` の値が正しい。準備の途中の削除と、古い `seq` の知らせを捨てること
 - 完了条件: `cargo test -p rviewer-core model::` と `make lint` が通る
 
-### S7. 画面  [ ] 未着手
+### S7. 画面  [~] 実行中
 - 担当: general-purpose
 - 依存: S6
 - 対象: `gui/ui/dialogs.slint`、`gui/src/shell.rs`、`gui/src/tests.rs`
@@ -316,6 +316,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - エイリアスを経由したので外に出た可能性があり、エイリアスでない `python.exe` (python.org 版など) でも同じかは分からない。実体の `python.exe` を直接指定して、もう 1 回確かめる
 - 2026-12-30 S2: 2 回目 (実体の `python.exe` を直接指定) も同じ結果。普通の起動で、子も孫もパッケージの外で動き、`rv.json` は実際の `%APPDATA%` にできた。Q6 は「普通に起動する」で確定。Microsoft Store 版の Python は、この PC に無いので試していない
 - 2026-12-30 S5: `mcp::setup` と、`McpState::Preparing`、`McpEvent::Setup`、`start_mcp` の `setup` を追加。全件 (rviewer 81 件、rviewer-core 566 件)、lint、Windows 向けの確認が通った。知らせの順は「準備中 → `Setup` → 接続中 → 待ち受け中など」。操作待ち、切断、エラーのときは `Setup` を送らない。ローカルの準備は、途中で止めても子プロセスが最長 60 秒残る
+- 2026-12-30 S6: 追加、接続先か種別の変更、「準備待ち」か準備の失敗の後の「再接続」で準備を頼むようにし、結果を右側とステータス バーに出す。`model::` 99 件と全件 (rviewer 81 件、rviewer-core 570 件)、lint、Windows 向けの確認が通った
 
 ## 改訂履歴
 
