@@ -310,6 +310,9 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - AppData に新しく作るファイルは、パッケージごとの場所に振り替わる。AppData の外は振り替わらない。子プロセスに及ぶかは、文書と実際の報告が合わず、実機で確かめる
   - Microsoft Store 版の Python は、rviewer と関係なく自分でも AppData を振り替えるとみられる。その場合、手で実行した `rv --init` の `rv.json` も rviewer から見えない (未確認。試作の対照で確かめる)
 - 2026-12-30 S4: `proc::run_with_input` と `remote::exec::run`、testkit の exec への対応を追加。`remote::` 150 件、`proc::` 17 件、lint、Windows 向けの確認が通った。失敗は `ExecError` で、接続の失敗と切断 (`Connect`。中身は `ForwardError`) と、接続の後の失敗と全体の時間切れ (`Run`) に分けた
+- 2026-12-30 S2 (途中): Windows 11 (10.0.26300) での 1 回目の結果。`python` は Python install manager の実行エイリアス (`WindowsApps\python.exe`) で、実体は `%LOCALAPPDATA%\Python\pythoncore-3.15-64\python.exe` (3.15.2)
+  - パッケージのプロセス自身の書き込みは振り替わった (試験は有効)。普通の起動でも breakaway でも、子と孫はパッケージの外で動き、`rv.json` は実際の `%APPDATA%` にできた。手で実行した場合も同じ
+  - エイリアスを経由したので外に出た可能性があり、エイリアスでない `python.exe` (python.org 版など) でも同じかは分からない。実体の `python.exe` を直接指定して、もう 1 回確かめる
 
 ## 改訂履歴
 
