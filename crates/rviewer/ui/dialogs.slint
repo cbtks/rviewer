@@ -181,8 +181,12 @@ export component DialogLayer inherits Rectangle {
     background: Pal.scrim.with-alpha(0.314);
     visible: Dlg.kind != 0;
 
-    // 下のものにクリックを渡さない
-    TouchArea { }
+    // 下のものにクリックとホイールを渡さない
+    TouchArea {
+        scroll-event(_) => {
+            return accept;
+        }
+    }
 
     fs := FocusScope {
         // 説明 (種類 6) を y まで送る。上下の端より先へは送らない
@@ -192,6 +196,10 @@ export component DialogLayer inherits Rectangle {
 
         // 入力欄が Enter を使わなかった (入力欄の無いダイアログ) ときと、Esc
         key-pressed(e) => {
+            // 入力欄の無いダイアログでは、Tab でフォーカスを下の画面へ移さない (キーが効かなくなる)
+            if ((e.text == Key.Tab || e.text == Key.Backtab) && Dlg.kind != 1 && Dlg.kind != 3) {
+                return accept;
+            }
             if (Dlg.kind == 6) {
                 // ↑↓ は 3 行ほど、PageUp / PageDown / Space は 1 画面より少し短く (前の行が残る)
                 if (e.text == Key.UpArrow) {

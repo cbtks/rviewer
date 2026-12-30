@@ -1600,6 +1600,66 @@ fn help_dialog_starts_from_the_top_each_time() {
 }
 
 #[test]
+fn wheel_scrolls_the_help_and_not_the_tree_behind() {
+    let t = T::new(|root| {
+        let dir = root.join("many");
+        std::fs::create_dir(&dir).unwrap();
+        for i in 0..80 {
+            std::fs::write(dir.join(format!("f{i:02}.txt")), "").unwrap();
+        }
+        vec![local(&dir, "many")]
+    });
+    t.click(t.row_pos("res-tree", 0, 80.0));
+    t.pump();
+    let wheel = |x: f32, y: f32| {
+        t.ui.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(x, y),
+                delta_x: 0.0,
+                delta_y: -5000.0,
+            });
+        t.settle();
+    };
+    let size =
+        t.ui.window()
+            .size()
+            .to_logical(t.ui.window().scale_factor());
+    t.open_help();
+    // 文の上では説明を送る。端に着いた後と、箱の外 (ツリーの上) では何も動かない
+    let (top, bottom) = t.help_view();
+    for _ in 0..2 {
+        wheel(size.width / 2.0, (top + bottom) / 2.0);
+    }
+    assert!(t.dlg().get_help_y() < 0.0);
+    let y = t.dlg().get_help_y();
+    wheel(size.width - 20.0, size.height / 2.0);
+    assert_eq!(t.dlg().get_help_y(), y);
+    assert_eq!(t.ui.get_file_scroll_y(), 0.0);
+    // 閉じれば、ツリーを送れる
+    t.press(K::Escape);
+    wheel(size.width - 20.0, size.height / 2.0);
+    assert!(t.ui.get_file_scroll_y() < 0.0);
+}
+
+#[test]
+fn tab_does_not_leave_dialogs_without_fields() {
+    let t = T::new(|_| Vec::new());
+    for key in [K::Tab, K::Backtab] {
+        t.open_help();
+        t.press(key);
+        t.press(K::End);
+        assert!(t.dlg().get_help_y() < 0.0);
+        t.press(K::Escape);
+        assert_eq!(t.dlg().get_kind(), 0);
+        t.ui.invoke_menu_activated(crate::menu::id::ABOUT.into());
+        t.settle();
+        t.press(key);
+        t.press(K::Escape);
+        assert_eq!(t.dlg().get_kind(), 0);
+    }
+}
+
+#[test]
 fn version_dialog_keeps_about_slint() {
     let t = T::new(|_| Vec::new());
     let about_slint = || ElementHandle::find_by_element_type_name(&t.ui, "AboutSlint").count();
