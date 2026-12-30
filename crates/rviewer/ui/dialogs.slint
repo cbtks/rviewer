@@ -32,6 +32,8 @@ export global Dlg {
     // MCP の待ち受ける場所 (true なら SSH) と、開いてよいフォルダ。接続先とポートは f-host と f-port
     in-out property <bool> f-mcp-ssh: false;
     in-out property <string> f-mcp-path;
+    // MCP のリソースの編集なら true (rv などを置くのは、接続先か場所を変えたときだけなので、説明の文を変える)
+    in property <bool> f-mcp-edit: false;
     // 検証のエラー (空なら出さない) と、git の URL の判定の表示
     in property <string> f-error;
     in property <string> f-info;
@@ -224,8 +226,10 @@ export component DialogLayer inherits Rectangle {
                         spacing: 8px;
                         Label { text: "表示名"; }
                         Field { text <=> Dlg.f-name; accepted => { Dlg.accept(); } }
+                        // MCP は欄が多いので、横に置いて高さを抑える
+                        if Dlg.f-type == 3: Hint { text: "(空なら自動)"; vertical-alignment: center; }
                     }
-                    HorizontalLayout {
+                    if Dlg.f-type != 3: HorizontalLayout {
                         spacing: 8px;
                         Label { }
                         Hint { text: "(空なら自動)"; }
@@ -341,6 +345,12 @@ export component DialogLayer inherits Rectangle {
                             spacing: 8px;
                             Label { }
                             Hint { text: "開いてよいフォルダ。この下のファイルだけを開きます。"; }
+                        }
+                        // 1 行に収めるため、ラベルの列を空けずに置く
+                        Hint {
+                            text: (!Dlg.f-mcp-edit ? (Dlg.f-mcp-ssh ? "OK で接続先に " : "OK でこのコンピューターに ")
+                                    : Dlg.f-mcp-ssh ? "接続先を変えると、そこに " : "場所を変えると、ここに ")
+                                + "~/.local/bin/rv、rv.json、SKILL を置きます。";
                         }
                     }
 

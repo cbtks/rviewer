@@ -231,7 +231,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - テスト: 追加、編集 (名前だけ、フォルダだけ、接続先、種別)、起動時、状態ごとの「再接続」で、`setup` の値が正しい。準備の途中の削除と、古い `seq` の知らせを捨てること
 - 完了条件: `cargo test -p rviewer-core model::` と `make lint` が通る
 
-### S7. 画面  [~] 実行中
+### S7. 画面  [x] 完了
 - 担当: general-purpose
 - 依存: S6
 - 対象: `gui/ui/dialogs.slint`、`gui/src/shell.rs`、`gui/src/tests.rs`
@@ -242,7 +242,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
   - スナップショットを作り、既定の大きさで OK が見えることと、#43 が起きる窓の高さが今より大きくならないかを確かめる。大きくなるなら、文を短くするか置き場所を変える
 - 完了条件: `cargo test -p rviewer` と `make lint` が通る。スナップショットを目で確かめた
 
-### S8. テスト全件とレビュー  [ ] 未着手
+### S8. テスト全件とレビュー  [~] 実行中
 - 担当: メイン (`/code-review`)
 - 依存: S7
 - 作業:
@@ -317,6 +317,7 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 - 2026-12-30 S2: 2 回目 (実体の `python.exe` を直接指定) も同じ結果。普通の起動で、子も孫もパッケージの外で動き、`rv.json` は実際の `%APPDATA%` にできた。Q6 は「普通に起動する」で確定。Microsoft Store 版の Python は、この PC に無いので試していない
 - 2026-12-30 S5: `mcp::setup` と、`McpState::Preparing`、`McpEvent::Setup`、`start_mcp` の `setup` を追加。全件 (rviewer 81 件、rviewer-core 566 件)、lint、Windows 向けの確認が通った。知らせの順は「準備中 → `Setup` → 接続中 → 待ち受け中など」。操作待ち、切断、エラーのときは `Setup` を送らない。ローカルの準備は、途中で止めても子プロセスが最長 60 秒残る
 - 2026-12-30 S6: 追加、接続先か種別の変更、「準備待ち」か準備の失敗の後の「再接続」で準備を頼むようにし、結果を右側とステータス バーに出す。`model::` 99 件と全件 (rviewer 81 件、rviewer-core 570 件)、lint、Windows 向けの確認が通った
+- 2026-12-30 S7: 追加・編集のダイアログに、置くものの説明を 1 行足した。編集では「接続先 (場所) を変えると」と書く。MCP のときは「(空なら自動)」を表示名の欄の右へ移し、OK が隠れ始める窓の高さは前と同じ (ローカル 356px、SSH 442px)。右側の長い理由は最小の窓でも読めて「再接続」を押せる。Windows のフォントで説明が 1 行に収まるかは S11 で見る
 
 ## 改訂履歴
 
