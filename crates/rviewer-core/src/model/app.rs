@@ -1006,7 +1006,7 @@ impl App {
         if seq != 0 {
             let options = self.open_options();
             self.backend
-                .start_mcp(&res, seq, &options, self.mcp_sink.clone());
+                .start_mcp(&res, seq, false, &options, self.mcp_sink.clone());
         }
     }
 
@@ -1073,6 +1073,7 @@ impl App {
                     run.state = state;
                 }
             }
+            McpEvent::Setup(_) => {}
             McpEvent::Opened { name, how } => self.set_status(how.status_text(&name), false),
             // 頼んだのは利用者の操作とは限らないので、ダイアログは出さない。
             McpEvent::Refused(why) | McpEvent::Failed(why) => {

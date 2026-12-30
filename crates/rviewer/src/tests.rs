@@ -132,7 +132,7 @@ impl Backend for LogBackend {
     fn drop_resource(&self, res_id: &str) {
         self.inner.drop_resource(res_id);
     }
-    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, _: McpSink) {
+    fn start_mcp(&self, res: &Resource, seq: u64, _: bool, _: &OpenOptions, _: McpSink) {
         self.log
             .lock()
             .unwrap()

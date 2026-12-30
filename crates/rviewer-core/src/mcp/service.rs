@@ -21,6 +21,7 @@ use tokio::time::Instant;
 
 use super::rv_config::{self, RvConfig, RvError};
 use super::server::{Endpoint, MAX_CONNECTIONS, MAX_OPENS, Opener, serve_io};
+use super::setup;
 use crate::config::{McpPlace, Resource};
 use crate::model::OpenContext;
 use crate::opener::{OpenOptions, OpenedWith};
@@ -35,6 +36,8 @@ const STOP_WAIT: Duration = Duration::from_secs(3);
 pub enum McpState {
     /// 接続中 (開始か、切れた後の張り直しの途中)。
     Connecting,
+    /// 準備中: `rv` を置いて、`rv --init` を実行している。
+    Preparing,
     /// 準備待ち: `rv.json` が無い。`reason` に探した場所を入れる。張り直しを続ける。
     Waiting { reason: String },
     /// 待ち受け中。
@@ -52,6 +55,9 @@ pub enum McpState {
 pub enum McpEvent {
     /// 状態が変わった。
     State(McpState),
+    /// 準備が終わった (失敗なら理由)。始めるときに準備を頼むと、多くて 1 回送る。
+    /// 操作待ちや接続の失敗の間は送らない。
+    Setup(Result<(), String>),
     /// 頼まれたファイルを開いた。
     Opened { name: String, how: OpenedWith },
     /// 決まりにより開かなかった。理由 (どのファイルかを含む)。
@@ -86,6 +92,8 @@ pub struct McpTiming {
     pub call_timeout: Duration,
     /// 要求のヘッダーを読む時間の上限。
     pub header_timeout: Duration,
+    /// 準備 (`rv --install`) の時間の上限。
+    pub setup_timeout: Duration,
 }
 
 impl Default for McpTiming {
@@ -96,6 +104,7 @@ impl Default for McpTiming {
             stable: Duration::from_secs(60),
             call_timeout: Duration::from_secs(50),
             header_timeout: Duration::from_secs(10),
+            setup_timeout: Duration::from_secs(60),
         }
     }
 }
@@ -141,6 +150,8 @@ enum Cmd {
 struct Task {
     ctx: OpenContext,
     res: Resource,
+    /// 始めるときに準備をする。
+    setup: bool,
     options: Arc<Mutex<OpenOptions>>,
     timing: McpTiming,
     emit: Emitter,
@@ -189,7 +200,8 @@ impl McpService {
     }
 
     /// MCP のリソース `res` の待ち受けを始める。同じ id が動いていれば、止めてから始め直す。待たない。
-    pub fn start(&self, res: Resource, seq: u64, sink: McpSink) {
+    /// `setup` なら、`rv.json` を読む前に準備 (`rv` の配置と `rv --init`) をする。
+    pub fn start(&self, res: Resource, seq: u64, setup: bool, sink: McpSink) {
         let cancelled = Arc::new(AtomicBool::new(false));
         let emit = Emitter {
             res_id: res.id.clone(),
@@ -200,6 +212,7 @@ impl McpService {
         let task = Box::new(Task {
             ctx: self.ctx.clone(),
             res,
+            setup,
             options: self.options.clone(),
             timing: self.timing,
             emit: emit.clone(),
@@ -408,11 +421,17 @@ async fn run(task: Box<Task>, mut stop: watch::Receiver<bool>) {
     };
     let timing = task.timing;
     let mut delay = timing.retry_min;
+    // 準備がまだ要る。
+    let mut setup = task.setup;
     while !*stop.borrow() {
         if matches!(report.last, None | Some(McpState::Listening { .. })) {
-            report.state(McpState::Connecting);
+            report.state(if setup {
+                McpState::Preparing
+            } else {
+                McpState::Connecting
+            });
         }
-        match session(&task, &opener, &mut report, &mut stop).await {
+        match session(&task, &opener, &mut setup, &mut report, &mut stop).await {
             End::Stopped => return,
             End::Halt(state) => return report.state(state),
             End::Retry(state) => {
@@ -434,13 +453,34 @@ async fn run(task: Box<Task>, mut stop: watch::Receiver<bool>) {
     }
 }
 
-/// `rv.json` を読み、待ち受けを始めて、止められるか切れるまで続ける。
+/// (`setup` なら準備をしてから) `rv.json` を読み、待ち受けを始めて、止められるか切れるまで続ける。
 async fn session(
     task: &Task,
     opener: &Arc<Opener>,
+    setup: &mut bool,
     report: &mut Reporter,
     stop: &mut watch::Receiver<bool>,
 ) -> End {
+    if *setup {
+        let outcome = tokio::select! {
+            _ = stopped(stop) => return End::Stopped,
+            r = setup::run(&task.ctx, &task.res, task.timing.setup_timeout) => r,
+        };
+        match outcome {
+            setup::Outcome::Finished(result) => {
+                *setup = false;
+                task.emit.send(McpEvent::Setup(result));
+                if report.last == Some(McpState::Preparing) {
+                    report.state(McpState::Connecting);
+                }
+            }
+            setup::Outcome::Retry(reason) => {
+                return End::Retry(McpState::Disconnected { reason, port: None });
+            }
+            setup::Outcome::Interaction(i) => return End::Halt(McpState::NeedsAction(i)),
+            setup::Outcome::Fatal(reason) => return End::Halt(McpState::Error { reason }),
+        }
+    }
     let (ctx, res) = (task.ctx.clone(), task.res.clone());
     let read = tokio::task::spawn_blocking(move || rv_config::load(&ctx, &res));
     let config = tokio::select! {

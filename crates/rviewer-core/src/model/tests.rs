@@ -188,7 +188,7 @@ impl Backend for TestBackend {
     fn drop_resource(&self, res_id: &str) {
         self.log.lock().unwrap().push(format!("drop:{res_id}"));
     }
-    fn start_mcp(&self, res: &Resource, seq: u64, _: &OpenOptions, sink: McpSink) {
+    fn start_mcp(&self, res: &Resource, seq: u64, _: bool, _: &OpenOptions, sink: McpSink) {
         *self.sink.lock().unwrap() = Some(sink);
         self.log
             .lock()

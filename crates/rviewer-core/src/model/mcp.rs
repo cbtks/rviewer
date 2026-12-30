@@ -13,6 +13,7 @@ pub enum McpStatus {
     /// 始める前 (`Input::Startup` の前)。
     Stopped,
     Connecting,
+    Preparing,
     Waiting,
     Listening,
     Disconnected,
@@ -25,6 +26,7 @@ impl McpStatus {
         match self {
             McpStatus::Stopped => "停止中",
             McpStatus::Connecting => "接続中",
+            McpStatus::Preparing => "準備中",
             McpStatus::Waiting => "準備待ち",
             McpStatus::Listening => "待ち受け中",
             McpStatus::Disconnected => "切断",
@@ -37,6 +39,7 @@ impl McpStatus {
         match state {
             None => McpStatus::Stopped,
             Some(McpState::Connecting) => McpStatus::Connecting,
+            Some(McpState::Preparing) => McpStatus::Preparing,
             Some(McpState::Waiting { .. }) => McpStatus::Waiting,
             Some(McpState::Listening { .. }) => McpStatus::Listening,
             Some(McpState::Disconnected { .. }) => McpStatus::Disconnected,

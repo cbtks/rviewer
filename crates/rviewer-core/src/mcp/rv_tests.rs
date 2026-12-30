@@ -14,12 +14,17 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::McpEvent;
+#[cfg(unix)]
+use super::McpService;
 use super::policy::DEFAULT_EXTENSIONS;
-use super::rv_config;
+#[cfg(unix)]
+use super::service_tests::Events;
 use super::service_tests::{Fx, assert_port_freed, free_port, timing};
+use super::{McpEvent, McpState, rv_config, setup};
 use crate::model::SystemBackend;
 use crate::osdep::{Env, Os};
+#[cfg(unix)]
+use crate::remote::testkit::ExecMode;
 
 /// `rv` 1 回の実行を待つ時間の上限。
 const RUN_LIMIT: Duration = Duration::from_secs(30);
@@ -64,6 +69,8 @@ struct Output {
 
 /// `rv` を動かすコンピューター 1 台分の環境。
 struct Rv {
+    /// 動かす `rv`。
+    script: PathBuf,
     home: PathBuf,
     /// None なら、`RVIEWER_DIR` を渡さない。
     rviewer_dir: Option<PathBuf>,
@@ -77,6 +84,7 @@ struct Rv {
 impl Rv {
     fn new(home: &Path, rviewer_dir: Option<&Path>, config: &Path) -> Rv {
         Rv {
+            script: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/rv/rv"),
             home: home.to_owned(),
             rviewer_dir: rviewer_dir.map(Path::to_owned),
             config: config.to_owned(),
@@ -92,12 +100,11 @@ impl Rv {
     }
 
     fn run_in<S: AsRef<OsStr>>(&self, cwd: &Path, args: &[S]) -> Output {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/rv/rv");
         let appdata = self.home.join("AppData");
         let mut command = Command::new(PYTHON);
         command
             .args(["-I", "-B"])
-            .arg(script)
+            .arg(&self.script)
             .args(args)
             .current_dir(cwd)
             .env("HOME", &self.home)
@@ -377,4 +384,116 @@ fn opens_through_ssh_from_the_remote_side() {
     assert_eq!(lines, ["a.txt を memo で開きました"]);
     assert_eq!(f.rec.calls().len(), 1);
     f.service.stop(&f.res.id);
+}
+
+/// 準備が成功して待ち受けになるまで待ち、置かれたものと、置いた `rv` で開けることを確かめる。
+/// `home` は、`rv` を動かすコンピューターのホーム。
+fn assert_set_up(f: &Fx, home: &Path, rviewer_dir: Option<&Path>, port: u16) {
+    let mut seen = String::new();
+    let mut result = None;
+    loop {
+        let message = f.events.next();
+        seen.push_str(&format!("{message:?}"));
+        match message.event {
+            McpEvent::Setup(r) => result = Some(r),
+            McpEvent::State(McpState::Listening { port: p }) => {
+                assert_eq!(p, port);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(result, Some(Ok(())));
+    let mut rv = Rv::new(home, rviewer_dir, &f.config);
+    rv.script = home.join(".local/bin/rv");
+    assert_eq!(fs::read(&rv.script).unwrap(), setup::RV.as_bytes());
+    assert!(home.join(".claude/skills/rv/SKILL.md").is_file());
+    assert!(!seen.contains(&rv.token()), "知らせにトークンが出た");
+    let lines = rv.ok(&[f.file("a.txt")]);
+    assert_eq!(lines, ["a.txt を memo で開きました"]);
+    assert_eq!(f.rec.calls().len(), 1);
+    f.service.stop(&f.res.id);
+}
+
+/// ポートだけを先に書く。既定のポート (8765) は、実際の rviewer が使うかもしれない。
+/// `rv --init` は、ポートを残してトークンを足す。
+fn write_port(f: &Fx) -> u16 {
+    let port = free_port();
+    fs::write(&f.config, json!({"port": port}).to_string()).unwrap();
+    port
+}
+
+#[test]
+fn sets_up_locally_from_nothing() {
+    if !python_available() {
+        return;
+    }
+    for rviewer_dir in [true, false] {
+        let f = Fx::local_in(timing(), rviewer_dir);
+        let home = f.work.parent().unwrap();
+        if !rviewer_dir {
+            fs::create_dir_all(f.config.parent().unwrap()).unwrap();
+        }
+        let port = write_port(&f);
+        f.start_setup(1);
+        let dir = rviewer_dir.then(|| f.config.parent().unwrap());
+        assert_set_up(&f, home, dir, port);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn sets_up_through_ssh_from_nothing() {
+    if !python_available() {
+        return;
+    }
+    let f = Fx::remote();
+    f.ssh().knobs().lock().unwrap().exec = ExecMode::Shell;
+    let port = write_port(&f);
+    f.start_setup(1);
+    assert_set_up(&f, &f.ssh().local_path("/home/user"), None, port);
+}
+
+/// 本物の `rv` の失敗の理由が、知らせになる。
+#[test]
+fn reports_another_rv_and_keeps_it() {
+    if !python_available() {
+        return;
+    }
+    let f = Fx::local(timing());
+    let other = f.work.parent().unwrap().join(".local/bin/rv");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "別のコマンド\n").unwrap();
+    f.start_setup(1);
+    assert_eq!(f.events.state(), McpState::Preparing);
+    let McpEvent::Setup(Err(reason)) = f.events.next().event else {
+        panic!("準備の失敗でない");
+    };
+    assert!(reason.starts_with("別の rv があるので"), "{reason}");
+    assert_eq!(f.events.state(), McpState::Connecting);
+    assert!(matches!(f.events.state(), McpState::Waiting { .. }));
+    assert_eq!(fs::read_to_string(&other).unwrap(), "別のコマンド\n");
+}
+
+/// Windows は、子の `PATH` に無いコマンドを、ほかの場所からも探すので試せない。
+#[cfg(unix)]
+#[test]
+fn explains_a_missing_python() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = Env::new(tmp.path())
+        .with("RVIEWER_DIR", tmp.path().to_str().unwrap())
+        .with("PATH", tmp.path().to_str().unwrap());
+    let f = Fx::local(timing());
+    let ctx = SystemBackend::with(Os::current(), env, f.rec.clone()).open_context();
+    let service = McpService::new(ctx).with_timing(timing());
+    let events = Events::new();
+    service.start(f.res.clone(), 1, true, events.sink());
+    assert_eq!(events.state(), McpState::Preparing);
+    assert_eq!(
+        events.next().event,
+        McpEvent::Setup(Err(
+            "Python 3.9 以上が必要です (このコンピューターで python3 を実行できません)".to_owned()
+        ))
+    );
+    assert!(!tmp.path().join(".local").exists());
 }
