@@ -306,6 +306,9 @@ Python は、Linux と SSH 先が `python3`、Windows の手元が `python` (SKI
 
 - 2026-12-30 S1: `5cb2f07` から `feature/issue46-rv-setup` を作り、計画をコミットした
 - 2026-12-30 S3: `rv --install` を追加。`rv` のテスト 42 件が通った (Windows は CI で確かめる)。1 MiB を超えるファイルは「別のもの」とみなす。Windows は `NUL` を端末とみなすので、子の `rv --init` には空のパイプを渡す
+- 2026-12-30 S2 (途中): 試作と手順を作った (`target/issue46-s2.zip`。コミットしない)。Windows 11 での実行は利用者の結果待ち。文書で分かったこと:
+  - AppData に新しく作るファイルは、パッケージごとの場所に振り替わる。AppData の外は振り替わらない。子プロセスに及ぶかは、文書と実際の報告が合わず、実機で確かめる
+  - Microsoft Store 版の Python は、rviewer と関係なく自分でも AppData を振り替えるとみられる。その場合、手で実行した `rv --init` の `rv.json` も rviewer から見えない (未確認。試作の対照で確かめる)
 
 ## 改訂履歴
 
