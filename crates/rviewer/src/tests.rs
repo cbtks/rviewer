@@ -1533,8 +1533,6 @@ fn help_dialog_scrolls_within_both_ends_in_the_smallest_window() {
     t.open_help();
     let lines = rviewer_core::help::lines();
     let last = &lines[lines.len() - 1].text;
-    let second = &lines[1].text;
-    let top = t.help_line(second).expect("2 行目が見えない").0;
     let view = t.help_view();
     assert_eq!(t.help_line(last), None, "最後の行が初めから見えている");
 
@@ -1543,9 +1541,23 @@ fn help_dialog_scrolls_within_both_ends_in_the_smallest_window() {
         t.press(k);
         assert_eq!(t.dlg().get_help_y(), 0.0);
     }
+    // 折り返しはフォントで変わるので、送る前後の両方で見えている行を比べる
+    let tops = || -> Vec<Option<f32>> {
+        lines
+            .iter()
+            .map(|l| t.help_line(&l.text).map(|(y, _)| y))
+            .collect()
+    };
+    let before = tops();
     t.press(K::DownArrow);
     assert_eq!(t.dlg().get_help_y(), -60.0);
-    assert_eq!(t.help_line(second).map(|(y, _)| y), Some(top - 60.0));
+    let moved: Vec<f32> = before
+        .iter()
+        .zip(tops())
+        .filter_map(|(a, b)| Some((*a)? - b?))
+        .collect();
+    assert!(!moved.is_empty());
+    assert!(moved.iter().all(|d| (d - 60.0).abs() < 0.5), "{moved:?}");
     t.press(K::UpArrow);
     assert_eq!(t.dlg().get_help_y(), 0.0);
     // PageDown と Space は同じで、1 画面より短い
