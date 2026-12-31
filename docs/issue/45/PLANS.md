@@ -111,13 +111,13 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 - 作業: 「版を 1.2.0 に上げ、Store の掲載文に MCP を書く (#45)」の PR を作り、CI を見る。
 - 完了条件: 3 つのジョブが成功し、成果物が `rviewer_1.2.0.0_x64.msix`。
 
-### S8. マージと MSIX の取得 [ ] 未着手
+### S8. マージと MSIX の取得 [x] 完了
 - 担当: 利用者 (マージ)、メイン (取得) / 依存: S7
 - ⏸ 利用者確認: マージは利用者が行う。
 - 作業: `STORE.md` の手順 2 で、マージ後の `main` の CI から取る。PR の成果物は使わない。
 - 完了条件: `target\store\<コミット>` に MSIX があり、中のマニフェストの版が `1.2.0.0`。SHA-256 を記録した。
 
-### S9. Store への提出 [ ] 未着手
+### S9. Store への提出 [~] 実行中
 - 担当: 利用者 / 依存: S8
 - ⏸ 利用者確認: 外部への公開なので、Partner Center の操作は利用者が行う。
 - 作業: スクリーンショットの 2 枚目「リソースの追加」を、`STORE.md` の「スクリーンショットの撮り方」で撮り直し、日英の両方に入れる。種別は MCP を選び、OK は押さずに撮る (押すと `rv` などを置くため)。ほかの 3 枚は、今の画面と違うところがあれば撮り直す。`STORE.md` の手順 4 で MSIX と日英の文を入れて提出する。公開中の説明は古いので、説明も入れ替える。
@@ -152,6 +152,7 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 - 2026-12-31 S4: パッケージ版 (`package.ps1 -Run`) で、利用者が注記の D のとおりに操作し、すべて期待どおり。`rv`、`rv.json`、SKILL が無い状態から実際の場所に置かれ (`rv.json` も実際の `%APPDATA%`)、`127.0.0.1:8765` だけで待ち受け、`rv` と Claude Code のどちらからも `test.md` がブラウザで開いた。フォルダの外のファイルは断られた。確かめた後に登録を外し、別名にした 3 つを戻した (ハッシュは前と同じ)。
 - 2026-12-31 S6: `/code-review` (low) の指摘は無かった。掲載文は `README.md` と `PRIVACY.md` の説明に合っている。変更は、版の 3 ファイル、計画、`STORE.md` だけ。
 - 2026-12-31 S7: PR #51 (https://github.com/cbtks/rviewer/pull/51) を作った。CI は Ubuntu、Windows、`msix` のすべてが成功し、成果物は `rviewer_1.2.0.0_x64.msix` (マニフェストの版も `1.2.0.0`)。
+- 2026-12-31 S8: PR #51 をマージ (`5b98838`)。`main` の CI (run 52929295358) は 3 つとも成功。提出用の MSIX を `target\store\5b98838333aae6dbe17ce426902b8f1829b28fb9cea3bc93f6d86b2bbc094f21` に取った。版は `1.2.0.0`、SHA-256 は `6ac00d2076cecde4828ba1a9ff04d11f6f7b8a250ec381b672423ba65db7d68c`。
 
 ## 改訂履歴
 
