@@ -45,6 +45,7 @@ use serde_json::Value;
 use crate::appearance::normalize_appearance;
 use crate::backends::View;
 use crate::config::{Config, Resource, ResourceType, normalize_markdown_html};
+use crate::help::{self, HelpLine};
 use crate::mcp::{McpEvent, McpMessage, McpSink, McpState};
 use crate::opener::OpenOptions;
 use crate::placement::WindowPosition;
@@ -132,7 +133,9 @@ pub enum Command {
     SetAppearance(String),
     /// 設定 → テキストを開くコマンド...
     AskMemoCommand,
-    /// ヘルプ → rviewer について。
+    /// ヘルプ → rviewer について (機能の説明)。
+    Help,
+    /// ヘルプ → バージョン情報。
     About,
     /// 選んでいる MCP のリソースの待ち受けを始め直す (F5 も同じ)。
     Reconnect,
@@ -160,7 +163,9 @@ pub enum Request {
         message: String,
         initial: String,
     },
-    /// 「rviewer について」。
+    /// 「rviewer について」(機能の説明)。
+    Help { title: String, lines: Vec<HelpLine> },
+    /// 「バージョン情報」。
     About { title: String, message: String },
     /// エラーのダイアログ。ステータスにも出している。
     Error { title: String, message: String },
@@ -1846,8 +1851,12 @@ impl App {
                     .to_owned(),
                 initial: self.cfg.memo_command.clone(),
             }),
+            Command::Help => self.out.requests.push(Request::Help {
+                title: "rviewer について".to_owned(),
+                lines: help::lines(),
+            }),
             Command::About => self.out.requests.push(Request::About {
-                title: "rviewer".to_owned(),
+                title: "バージョン情報".to_owned(),
                 message: format!(
                     "rviewer {}\nローカル / SSH / git リポジトリのファイルビューア",
                     env!("CARGO_PKG_VERSION")

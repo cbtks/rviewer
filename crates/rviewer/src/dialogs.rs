@@ -7,10 +7,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use rviewer_core::config::{McpPlace, Resource, ResourceType};
+use rviewer_core::help::HelpKind;
 use rviewer_core::model::{AskId, Request, ResourceForm, url_judgement};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, ModelRc, VecModel};
 
-use crate::{Dlg, MainWindow};
+use crate::{Dlg, HelpRow, MainWindow};
 
 /// フォルダを 1 つ選ぶ部品。`done` には選んだ場所 (取り消しは `None`) を渡す。
 /// 本物は別スレッドで `rfd` を呼び、結果を UI スレッドに戻してから `done` を呼ぶ。
@@ -69,6 +70,7 @@ pub enum Active {
     MemoCommand,
     Password(AskId),
     HostKey(AskId),
+    Help,
     About,
     Error,
 }
@@ -171,6 +173,22 @@ pub fn present(ui: &MainWindow, req: &Request) -> Option<Active> {
             d.set_text(initial.as_str().into());
             d.set_kind(3);
             Active::MemoCommand
+        }
+        Request::Help { title, lines } => {
+            d.set_title(title.as_str().into());
+            let rows: Vec<HelpRow> = lines
+                .iter()
+                .map(|l| HelpRow {
+                    heading: l.kind == HelpKind::Heading,
+                    bullet: l.kind == HelpKind::Bullet,
+                    text: l.text.as_str().into(),
+                })
+                .collect();
+            d.set_help_lines(ModelRc::new(VecModel::from(rows)));
+            // 開くたびに先頭から
+            d.set_help_y(0.0);
+            d.set_kind(6);
+            Active::Help
         }
         Request::About { title, message } => {
             d.set_title(title.as_str().into());

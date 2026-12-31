@@ -693,7 +693,7 @@ impl Shell {
                 password: Some(d.get_text().into()),
             }),
             Active::HostKey(ask) => Some(Input::HostKey { ask, accept: true }),
-            Active::About | Active::Error => None,
+            Active::Help | Active::About | Active::Error => None,
         };
         self.close_dialog(&ui);
         if let Some(input) = answer {

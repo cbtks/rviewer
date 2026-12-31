@@ -41,11 +41,13 @@ issue #1 (xviewer の Rust での再実装) の機能は一通りできている
 - PR の題は日本語の要約に `(#1)` を付ける。本文は `## 概要` / `## 変更内容` / `## テスト` の 3 節と、末尾の `Closes #<番号>` で作る。計画が `docs/issue/<番号>/PLANS.md` にあると書く。
 - push と PR の作成の前には、利用者の承認を得る。
 - 画面の文言、エラー メッセージ、コメント、ドキュメントは日本語。
+- 利用者向けの文書と画面の文言では「写し」でなく「複製」と書く (「写し」は口語のため)。動詞は「写す」でなく「コピーする」か「複製する」。
+- 機能を変えたら、「rviewer について」に出す説明 (`crates/rviewer-core/src/help.md`) も直す。
 - ダイアログは窓の中の膜で作る。開いている間は、下のツリーやメニューに入力を渡さない。入力欄は `if` の中で `take-focus` により初期フォーカスを取る。
 - ロジックは GUI に依存しない `rviewer-core` に置き、画面なしでテストする。`rviewer` は、状態を Slint に映して、入力を `rviewer-core` に渡す層にする。
 - OS ごとの値 (設定、キャッシュ、データの場所) は `rviewer-core::osdep` に集める。`Os` と `Env` を引数に取る形にして、どちらの OS の動きも Linux 上でテストする。
 - 動きの OS 差は作らない。両方の OS で同じにする。例外: ウィンドウの位置の復元は Windows と X11 だけ (Wayland では、アプリが位置を取ることも決めることもできない。`docs/issue/19/PLANS.md`)。
-- Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「rviewer について」に `AboutSlint` を出して帰属を表示する (`ui/dialogs.slint`)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
+- Slint は `Cargo.toml` で `=1.19.1` に固定し、`i-slint-backend-testing` も同じ版にそろえる。Slint のライセンスは Royalty-free 2.0 で、「バージョン情報」に `AboutSlint` を出して帰属を表示する (`ui/dialogs.slint`)。上げるときは、`unstable-winit-030` の API と、Windows のメニューバー (femtovg との組み合わせ) を確かめる。
 - ウィンドウの app_id は `io.github.cbtks.Rviewer`。`slint::set_xdg_app_id` で付け、`data/io.github.cbtks.Rviewer.desktop` の `StartupWMClass` と揃える。変えるときは両方を揃える。
 - MSIX のマニフェスト (`packaging/msix/Package.appxmanifest`) の `Identity` の `Name` と `Publisher`、`PublisherDisplayName` は、Partner Center の製品 ID と一致させ、変えない。`Application` の `Id` も、公開の後は変えない。`Name` を変えざるを得ないときは、`osdep` の `OWN_FAMILY_PREFIX` も揃える (揃えないと、パッケージ版の場所を使わなくなる)。
 - Store に出す版は、出すたびに上げる。MSIX の版は `Cargo.toml` の版に `.0` を足したもので (`package.ps1` が付ける)、最後の数字 (Revision) は 0、最初の数字は 1 以上にする。`Cargo.toml` を上げたら、マニフェストの `Version` も合わせる。
@@ -94,7 +96,8 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `preview` | Markdown から HTML を作る (comrak。行番号、Mermaid、text / safe / raw、CSP、nonce) | あり (rmemo から写した) |
 | `sshconfig`, `remote` | `~/.ssh/config` の解析、SSH / SFTP (接続の使い回し、認証、ProxyJump、known_hosts)、リモート ポート転送 `remote::forward` (閲覧とは別の、SFTP を開かない接続。ProxyJump は可、ProxyCommand は不可)、コマンドの実行 `remote::exec` (同じく別の接続で、pty は使わない。出力は 64 KB まで。ProxyJump と ProxyCommand の扱いは転送と同じ)、同期に呼ぶための `remote::hub` (`exec_aside` は、閲覧の接続の順番を待たない使い捨ての接続)、testkit | あり (rmemo から写した。`forward` と `hub` は rviewer で作った) |
 | `mcp` | MCP のリソース。`policy` (開いてよいかの判定。通信しない。`DEFAULT_EXTENSIONS` と、必ず断る `DENIED`)、`open` (リンクを解決して範囲と種類を確かめて開く)、`rv_config` (`rv.json` を手元か SFTP で読む)、`setup` (準備: 埋め込んだ `rv` を標準入力で Python に渡して `--install` を実行する。手元は子プロセス、SSH は `remote::exec`)、`server` (HTTP の保護と `open_file` のツール。`rmcp` と `hyper`)、`service` (スレッド `rviewer-mcp`、準備、待ち受けと張り直し) | あり |
-| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` (`SystemBackend` が、xmemo の対応の判定を起動時に 1 回だけ行って覚える)、ダイアログの入力の検証 (`form`)、MCP の状態の見せ方 (`mcp`。`McpPanel`)。`App` は、準備が要るリソースの印と、準備の失敗の理由をメモリにだけ持つ (`config.json` には書かない) | あり |
+| `help` | 「rviewer について」に出す機能の説明。文は `help.md` に置いて `include_str!` で埋め込み、`lines()` が行の並びにする。読む記法は見出し (`# `)、箇条書き (`- `)、段落だけで、1 行が 1 項目 (段落を途中で改行しない) | あり |
+| `model` | UI の状態機械 (`App`: `Input` を受けて `Update` を返す)、汎用のツリー、リソース一覧、ファイル ツリー、キー、仕事と `Backend` (`SystemBackend` が、xmemo の対応の判定を起動時に 1 回だけ行って覚える)、ダイアログの入力の検証 (`form`)、MCP の状態の見せ方 (`mcp`。`McpPanel`)。「rviewer について」(`Command::Help`。`help` の行を渡す) と「バージョン情報」(`Command::About`)。`App` は、準備が要るリソースの印と、準備の失敗の理由をメモリにだけ持つ (`config.json` には書かない) | あり |
 
 ### `crates/rviewer` (Slint の UI と実行ファイル)
 
@@ -119,7 +122,7 @@ xviewer の「守ること」を Rust に置き換えたもの。
 | `src/errlog.rs` | エラーとパニックの記録。標準エラーと `error.log` (`osdep::data_dir` の下) へ追記する (Windows の GUI アプリには標準エラーが無いため)。200KB を超えたら後ろの 100KB に縮める。`RVIEWER_DEBUG=1` のときだけ、起動の段階、`dispatch` の Input の種類 (中身は書かない)、仕事の開始と終わり、外観の判定、xmemo の対応の判定、`winos` の Windows API の戻り値を書く。`install_panic_hook` は `main` の最初に入れる |
 | `src/winit_hook.rs` | winit のイベントを Slint より先に見る。`ModifiersChanged` で xkb の Control の状態 (CapsLock を Ctrl にする `caps:ctrl_modifier` を含む) を、Slint に Control の押下として教える |
 | `src/cli.rs` | コマンド ライン (`-h` / `--help`、`-V` / `--version`。xviewer と同じく先頭の引数だけを見る) |
-| `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集 (種別に MCP)、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、About、エラー)。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
+| `ui/dialogs.slint`, `src/dialogs.rs` | ダイアログ (追加・編集 (種別に MCP)、削除の確認、パスワード、ホスト鍵、テキストを開くコマンド、「rviewer について」、「バージョン情報」、エラー)。「rviewer について」は機能の説明を縦にスクロールして出し、↑ ↓、PageUp / PageDown / Space、Home / End で送る。「バージョン情報」は版、ライセンス、`AboutSlint`。窓の中に膜を張る形で、値と答えは `Dlg` グローバルでやりとりする。フォルダの選択だけ OS のダイアログ (`rfd`、Linux は xdg-portal) で、`FolderPicker` で差し替える |
 | `src/icon_file.rs` | `rviewer.ico` を PNG から作り、検証する (テスト専用) |
 | `src/tests.rs` | 画面なしのテスト (`i-slint-backend-testing`)。スナップショットは `RVIEWER_SHOTS=<出力先> cargo test -p rviewer snapshots -- --ignored` |
 | `assets/icons/` | アプリのアイコン (`rviewer-*.png`、`rviewer.svg`。xviewer から写した)。`rviewer.ico` は 6 つの PNG から作った、Windows の exe に埋め込むもの |

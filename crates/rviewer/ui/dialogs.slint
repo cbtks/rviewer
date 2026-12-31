@@ -2,7 +2,7 @@
 // 開いている間、下のツリー、ボタン列、メニューは操作できない (膜が TouchArea でクリックを止め、
 // キーは膜の `FocusScope` が受ける。メインの `FocusScope` は `Dlg.kind != 0` のとき何もしない)。
 // 値と答えは `Dlg` を介して Rust とやりとりする。色は必ず `Pal` を使う。
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Pal } from "theme.slint";
 
 // ダイアログの種類。
@@ -10,7 +10,16 @@ import { Pal } from "theme.slint";
 //   1: リソースの追加・編集 (種別のラジオ、入力欄、検証のエラー)
 //   2: メッセージ (OK だけ、または はい / いいえ。エラー、削除の確認、ホスト鍵の確認)
 //   3: 1 行の入力 (パスワードは伏せ字。テキストを開くコマンド)
-//   5: rviewer について
+//   5: バージョン情報
+//   6: rviewer について (機能の説明。長いので縦にスクロールする)
+
+// 説明の 1 行。見出しでも箇条書きでもなければ段落。
+export struct HelpRow {
+    heading: bool,
+    bullet: bool,
+    text: string,
+}
+
 export global Dlg {
     in-out property <int> kind: 0;
     in property <string> title;
@@ -20,6 +29,9 @@ export global Dlg {
     // 種類 3 の入力と伏せ字。
     in-out property <string> text;
     in property <bool> password: false;
+    // 種類 6 の文と、スクロールの位置 (0 が先頭で、下へ送るほど負になる)。
+    in property <[HelpRow]> help-lines;
+    in-out property <length> help-y;
 
     // 種類 1 の入力欄。f-type は 0: ローカル、1: SSH、2: git、3: MCP。
     in-out property <int> f-type: 0;
@@ -169,12 +181,52 @@ export component DialogLayer inherits Rectangle {
     background: Pal.scrim.with-alpha(0.314);
     visible: Dlg.kind != 0;
 
-    // 下のものにクリックを渡さない
-    TouchArea { }
+    // 下のものにクリックとホイールを渡さない
+    TouchArea {
+        scroll-event(_) => {
+            return accept;
+        }
+    }
 
     fs := FocusScope {
+        // 説明 (種類 6) を y まで送る。上下の端より先へは送らない
+        function scroll-help(y: length) {
+            Dlg.help-y = min(0px, max(y, min(0px, help-sv.visible-height - help-body.preferred-height)));
+        }
+
         // 入力欄が Enter を使わなかった (入力欄の無いダイアログ) ときと、Esc
         key-pressed(e) => {
+            // 入力欄の無いダイアログでは、Tab でフォーカスを下の画面へ移さない (キーが効かなくなる)
+            if ((e.text == Key.Tab || e.text == Key.Backtab) && Dlg.kind != 1 && Dlg.kind != 3) {
+                return accept;
+            }
+            if (Dlg.kind == 6) {
+                // ↑↓ は 3 行ほど、PageUp / PageDown / Space は 1 画面より少し短く (前の行が残る)
+                if (e.text == Key.UpArrow) {
+                    scroll-help(Dlg.help-y + 60px);
+                    return accept;
+                }
+                if (e.text == Key.DownArrow) {
+                    scroll-help(Dlg.help-y - 60px);
+                    return accept;
+                }
+                if (e.text == Key.PageUp) {
+                    scroll-help(Dlg.help-y + max(help-sv.visible-height - 40px, help-sv.visible-height / 2));
+                    return accept;
+                }
+                if (e.text == Key.PageDown || e.text == Key.Space) {
+                    scroll-help(Dlg.help-y - max(help-sv.visible-height - 40px, help-sv.visible-height / 2));
+                    return accept;
+                }
+                if (e.text == Key.Home) {
+                    scroll-help(0px);
+                    return accept;
+                }
+                if (e.text == Key.End) {
+                    scroll-help(-help-body.preferred-height);
+                    return accept;
+                }
+            }
             if (e.text == Key.Return) {
                 Dlg.accept();
                 return accept;
@@ -187,6 +239,7 @@ export component DialogLayer inherits Rectangle {
         }
 
         Rectangle {
+            visible: Dlg.kind != 6;
             width: min(Dlg.kind == 1 ? 540px : 460px, root.width - 32px);
             height: min(box.preferred-height, root.height - 16px);
             x: (root.width - self.width) / 2;
@@ -419,7 +472,7 @@ export component DialogLayer inherits Rectangle {
                     }
                 }
 
-                // ---- 5: rviewer について ----
+                // ---- 5: バージョン情報 ----
                 if Dlg.kind == 5: VerticalLayout {
                     spacing: 8px;
                     init => {
@@ -447,6 +500,81 @@ export component DialogLayer inherits Rectangle {
                         alignment: center;
                         Btn { text: "OK"; primary: true; clicked => { Dlg.accept(); } }
                     }
+                }
+            }
+        }
+
+        // ---- 6: rviewer について (機能の説明) ----
+        // キーで送るために fs から中を参照するので、`if` で囲まず、隠しておく。
+        // 題と OK はスクロールの外に置く (低い窓でも押せる)。
+        Rectangle {
+            visible: Dlg.kind == 6;
+            width: min(640px, root.width - 32px);
+            height: min(help-box.preferred-height, root.height - 16px);
+            x: (root.width - self.width) / 2;
+            y: max(8px, (root.height - self.height) / 3);
+            background: Pal.bar-bg;
+            border-width: 1px;
+            border-color: Pal.border;
+            border-radius: 4px;
+
+            // 開いたら、キーを受けるようにする
+            if Dlg.kind == 6: Rectangle {
+                init => {
+                    fs.focus();
+                }
+            }
+
+            help-box := VerticalLayout {
+                padding: 16px;
+                padding-bottom: 12px;
+                spacing: 8px;
+
+                Text {
+                    text: Dlg.title;
+                    color: Pal.bar-fg;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                help-sv := ScrollView {
+                    preferred-height: help-body.preferred-height;
+                    min-height: 40px;
+                    horizontal-scrollbar-policy: always-off;
+                    content-width: help-body.width;
+                    content-height: help-body.preferred-height;
+                    content-y <=> Dlg.help-y;
+
+                    help-body := VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        // スクロールバーの分を常に空ける (出るかどうかで折り返しを変えると、高さが循環する)
+                        width: help-sv.width - 20px;
+                        alignment: start;
+                        spacing: 6px;
+                        for line[i] in Dlg.help-lines: HorizontalLayout {
+                            padding-top: line.heading && i > 0 ? 8px : 0px;
+                            // 印を別の欄にして、折り返した 2 行目以降を字下げする
+                            if line.bullet: Text {
+                                text: "・";
+                                width: 16px;
+                                color: Pal.bar-fg;
+                            }
+                            Text {
+                                text: line.text;
+                                color: Pal.bar-fg;
+                                font-weight: line.heading ? 700 : 400;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    padding-top: 6px;
+                    help-ok := Btn { text: "OK"; primary: true; clicked => { Dlg.accept(); } }
                 }
             }
         }
