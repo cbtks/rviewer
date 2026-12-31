@@ -100,7 +100,7 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 - 作業: `package.ps1` で MSIX を作り、`THIRD-PARTY-NOTICES.txt` に `<copyright holders>` が残っていないことを見る (MCP で依存が増えたため)。
 - 完了条件: すべて成功し、`target\dist\rviewer_1.2.0.0_x64.msix` ができ、exe の版が `1.2.0`。動きは変わらないので、新しいテストは足さない。
 
-### S6. レビュー [~] 実行中
+### S6. レビュー [x] 完了
 - 担当: メイン / 依存: S3、S4、S5
 - 作業: `/code-review` で差分を確かめ、掲載文を `README.md` と `PRIVACY.md` に照らす。
 - 完了条件: 未対応の指摘が無く、変更が版の 3 ファイル、計画、`STORE.md` だけ。
@@ -144,11 +144,13 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 未決事項は無い。
 
 ## 進捗ログ
+
 - 2026-12-31 S1: `main` (`990c88e`) から `release/1.2.0` を作り、計画をコミットした。
 - 2026-12-31 S2: 版を `1.2.0` / `1.2.0.0` にした。`Cargo.lock` の変更は 2 つの crate の版だけ。
 - 2026-12-31 S3: `STORE.md` の最新情報、機能、説明、`runFullTrust` の理由 (384 文字)、審査の注記 (1995 文字) を直した。D の手順は S4 で通す。
 - 2026-12-31 S5: lint、テストの全件 (rviewer 88 件、rviewer-core 536 件、`rv` 43 件のうち 10 件は飛ばす)、MSIX の作成が通り、exe の版は `1.2.0`。1 回目は `mcp::rv_tests` の 8 件が失敗した。テストが `LOCALAPPDATA` を一時フォルダに向けるので、Python install manager の実行エイリアスが、入れてある Python を見つけられないため。実体の `python.exe` を `PATH` の先頭に置くと全件通った。`<copyright holders>` は windows 系と Slint 系に残るが、著作権者は一覧の先頭に書いてあるので問題ない (完了条件の書き方が誤り)。
 - 2026-12-31 S4: パッケージ版 (`package.ps1 -Run`) で、利用者が注記の D のとおりに操作し、すべて期待どおり。`rv`、`rv.json`、SKILL が無い状態から実際の場所に置かれ (`rv.json` も実際の `%APPDATA%`)、`127.0.0.1:8765` だけで待ち受け、`rv` と Claude Code のどちらからも `test.md` がブラウザで開いた。フォルダの外のファイルは断られた。確かめた後に登録を外し、別名にした 3 つを戻した (ハッシュは前と同じ)。
+- 2026-12-31 S6: `/code-review` (low) の指摘は無かった。掲載文は `README.md` と `PRIVACY.md` の説明に合っている。変更は、版の 3 ファイル、計画、`STORE.md` だけ。
 
 ## 改訂履歴
 
