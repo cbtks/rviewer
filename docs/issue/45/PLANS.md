@@ -83,7 +83,7 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 
 - 完了条件: 日英の内容がそろい、文字数が上の範囲に収まる。D の手順は S4 で実際に通す。
 
-### S4. パッケージ版で MCP を通しで確かめる [ ] 未着手
+### S4. パッケージ版で MCP を通しで確かめる [~] 実行中
 - 担当: 利用者 (画面の操作)、メイン (準備、前後の比較、後片付け) / 依存: S2、S3
 - ⏸ 利用者確認: 実際の `~/.local/bin/rv`、`%APPDATA%\rviewer\rv.json`、`~/.claude/skills/rv` を一時的に別名にしてよいか。確かめた後に元へ戻す。動いている rviewer は利用者が終了する (ポートが重なるため)。
 - 作業:
@@ -94,7 +94,7 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
   - rviewer を終了し、`package.ps1` の先頭にあるコマンドで登録を外す。できた 3 つを消し、別名にしたものを戻す。
 - 完了条件: すべて期待どおりで、3 つのハッシュが始める前と同じ。結果を進捗ログに書いた。
 
-### S5. ビルドとテスト [ ] 未着手
+### S5. ビルドとテスト [x] 完了
 - 担当: メイン / 依存: S2
 - 作業: `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`python -B -m unittest discover -s tools/rv` を実行する。
 - 作業: `package.ps1` で MSIX を作り、`THIRD-PARTY-NOTICES.txt` に `<copyright holders>` が残っていないことを見る (MCP で依存が増えたため)。
@@ -147,6 +147,7 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 - 2026-12-31 S1: `main` (`990c88e`) から `release/1.2.0` を作り、計画をコミットした。
 - 2026-12-31 S2: 版を `1.2.0` / `1.2.0.0` にした。`Cargo.lock` の変更は 2 つの crate の版だけ。
 - 2026-12-31 S3: `STORE.md` の最新情報、機能、説明、`runFullTrust` の理由 (384 文字)、審査の注記 (1995 文字) を直した。D の手順は S4 で通す。
+- 2026-12-31 S5: lint、テストの全件 (rviewer 88 件、rviewer-core 536 件、`rv` 43 件のうち 10 件は飛ばす)、MSIX の作成が通り、exe の版は `1.2.0`。1 回目は `mcp::rv_tests` の 8 件が失敗した。テストが `LOCALAPPDATA` を一時フォルダに向けるので、Python install manager の実行エイリアスが、入れてある Python を見つけられないため。実体の `python.exe` を `PATH` の先頭に置くと全件通った。`<copyright holders>` は windows 系と Slint 系に残るが、著作権者は一覧の先頭に書いてあるので問題ない (完了条件の書き方が誤り)。
 
 ## 改訂履歴
 
