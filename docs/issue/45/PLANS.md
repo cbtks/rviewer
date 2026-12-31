@@ -1,6 +1,6 @@
 # issue #45: 最新版を Microsoft Store に提出する (掲載文と審査向けの注記に MCP を書く)
 
-- 状態: 承認済み (2026-12-31)
+- 状態: 実行中
 - issue: https://github.com/cbtks/rviewer/issues/45
 - ブランチ: `release/1.2.0` (前回の `release/1.1.1` にならう)
 - 作成: 2026-12-31
@@ -43,12 +43,12 @@
 
 ## ステップ
 
-### S1. 準備 [ ] 未着手
+### S1. 準備 [x] 完了
 - 担当: メイン / 依存: なし
 - 作業: `main` を最新にして `release/1.2.0` を作り、この計画を `docs/issue/45/PLANS.md` に置いてコミットする (`issue #45 の計画を追加 (#45)`)。
 - 完了条件: 作業ブランチにいて、未コミットは既存の `.msix` だけ。
 
-### S2. 版を上げる [ ] 未着手
+### S2. 版を上げる [x] 完了
 - 担当: メイン / 依存: S1
 - 作業: `Cargo.toml` を `1.2.0`、マニフェストの `Version` を `1.2.0.0` にし、`cargo update --workspace --offline` を実行する。
 - 完了条件: `Cargo.lock` の差分が 2 つの crate の版だけ。`cargo metadata --locked --no-deps` が成功する。
@@ -144,6 +144,8 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 未決事項は無い。
 
 ## 進捗ログ
+- 2026-12-31 S1: `main` (`990c88e`) から `release/1.2.0` を作り、計画をコミットした。
+- 2026-12-31 S2: 版を `1.2.0` / `1.2.0.0` にした。`Cargo.lock` の変更は 2 つの crate の版だけ。
 
 ## 改訂履歴
 

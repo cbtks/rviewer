@@ -5255,7 +5255,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rviewer"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "arboard",
  "chrono",
@@ -5272,7 +5272,7 @@ dependencies = [
 
 [[package]]
 name = "rviewer-core"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "base64",
  "bytes",
