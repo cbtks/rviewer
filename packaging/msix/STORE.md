@@ -35,7 +35,7 @@ rviewer は、ローカルのフォルダ、SSH で接続するリモートの�
 
 ファイルはダブルクリックで開きます。Markdown は HTML に変換して既定のブラウザで、テキストは設定したコマンド (見つからなければメモ帳) で、そのほかのファイルは関連付けられたアプリで開きます。
 
-「MCP」を登録すると、このコンピューターや SSH 先の Claude Code に頼んで、ファイルを画面に開けます。登録すると、rviewer が Claude Code が動くコンピューターに、コマンド rv、その設定、Claude Code 向けの説明 (SKILL) を置きます。そのコンピューターには Python 3.9 以上が必要です。
+「MCP」を登録すると、このコンピューターや SSH 先の Claude Code に依頼して、ファイルを画面に開けます。登録すると、rviewer が Claude Code が動くコンピューターに、コマンド rv、その設定、Claude Code 向けの説明 (SKILL) を置きます。そのコンピューターには Python 3.9 以上が必要です。
 
 rviewer は閲覧用で、rviewer が表示するファイルを変更することはありません。SSH や git のファイルは、手元に複製を取り寄せて開きます。ただし、SSH のテキストは、対応した版の xmemo (別のアプリ) があれば、サーバーのファイルを xmemo で直接開いて編集できます。
 
@@ -53,13 +53,12 @@ rviewer は閲覧用で、rviewer が表示するファイルを変更するこ�
 
 ### このバージョンの最新情報
 
-1.1.1 の文。Store で公開した前の版 (1.0.0) からの変更を書いてある。版を出すたびに、英語の "What's new in this version" と一緒に書き直す。文字数の制限は提出時に確認する。
+1.2.0 の文。Store で公開した前の版 (1.1.1) からの変更を書いてある。版を出すたびに、英語の "What's new in this version" と一緒に書き直す。文字数の制限は提出時に確認する。
 
 ```
-・ウィンドウの位置を終了時に保存し、次の起動で戻すようにしました。
-・Markdown の大きな Mermaid の図を窓の幅まで広げ、クリックで拡大表示できるようにしました。
-・テキストを開くコマンドの既定を xmemo に変えました。以前の版で保存した設定は変わりません。
-・設定の保存、git リポジトリの取得、画面の表示の不具合を直しました。
+・「MCP」のリソースを追加しました。Claude Code に「README.md を rviewer で表示して」と依頼すると、そのファイルが画面に開きます。Claude Code が動くコンピューターに、Python 3.9 以上が必要です。
+・ヘルプの「rviewer について」で、機能と使い方の説明を読めるようにしました。
+・ダイアログを開いている間に、ホイールや Tab キーで後ろの画面が動く不具合を直しました。
 ```
 
 ### 機能 (1 つ 200 文字、20 個まで)
@@ -70,6 +69,7 @@ rviewer は閲覧用で、rviewer が表示するファイルを変更するこ�
 - 未知の SSH ホスト鍵は、指紋を表示して確認
 - Markdown をブラウザで表示 (行番号、Mermaid の図に対応)
 - 大きな Mermaid の図を、クリックで拡大表示
+- Claude Code に依頼したファイルを、手元の画面に表示 (MCP)
 - テキストを開くコマンドを変更可能
 - 最後に見ていたフォルダを、登録した場所ごとに記憶
 - キーボードだけでツリーを操作
@@ -130,13 +130,12 @@ rviewer is open source (MIT License). It has no usage reporting and no advertisi
 
 ### What's new in this version
 
-1.1.1 の文。日本語の「このバージョンの最新情報」と同じ内容にする。
+1.2.0 の文。日本語の「このバージョンの最新情報」と同じ内容にする。
 
 ```
-- The window position is now saved on exit and restored at the next start.
-- Large Mermaid diagrams in Markdown now expand to the window width, and you can click them to enlarge.
-- The default command for text files is now xmemo. Settings saved by earlier versions are not changed.
-- Fixed problems with saving settings, fetching git repositories, and drawing the window.
+- Added the "MCP" resource. Ask Claude Code to show a file in rviewer, and it opens on your screen. Python 3.9 or later is required on the computer where Claude Code runs.
+- The Help menu now has a description of the features and how to use them (in Japanese).
+- Fixed a problem where the mouse wheel and the Tab key affected the window behind an open dialog.
 ```
 
 ### Features
@@ -147,6 +146,7 @@ rviewer is open source (MIT License). It has no usage reporting and no advertisi
 - Shows the fingerprint of unknown SSH host keys for confirmation
 - View Markdown in your browser, with line numbers and Mermaid diagrams
 - Click a large Mermaid diagram to enlarge it
+- Ask Claude Code to open a file on your screen (MCP)
 - Choose the command that opens text files
 - Remembers the last folder you viewed in each place
 - Browse the trees with the keyboard alone
@@ -172,18 +172,18 @@ rviewer is open source (MIT License). It has no usage reporting and no advertisi
 
 ## 制限付きの capability (`runFullTrust`) の理由
 
-入力欄に収まるように短くしてある。約 250 文字の今の英文は、1.1.1 の提出で収まった。前の約 620 文字の英文は、424〜528 文字目のどこかで切れたので、上限は 500 文字と思われる (推定。文書では確かめていない)。
+入力欄に収まるように短くしてある。1.1.1 の提出では、約 250 文字の英文が収まった。今の英文は、MCP の説明を足して約 380 文字。前の約 620 文字の英文は、424〜528 文字目のどこかで切れたので、上限は 500 文字と思われる (推定。文書では確かめていない)。
 
 日本語 (控え):
 
 ```
-rviewer は Win32 のデスクトップ アプリです。利用者が登録した任意のローカル フォルダを一覧にしてファイルを開き、利用者の git と ssh のコマンドを起動し、~/.ssh を読み、ssh-agent を使って SSH で接続し、ファイルをほかのアプリで開きます。管理者権限、サービス、ドライバーは使いません。
+rviewer は Win32 のデスクトップ アプリです。利用者が登録した任意のローカル フォルダを一覧にしてファイルを開き、利用者の git と ssh のコマンドを起動し、~/.ssh を読み、ssh-agent を使って SSH で接続し、ファイルをほかのアプリで開きます。利用者が MCP のリソースを追加すると、利用者の Python を実行して補助のコマンドをユーザー プロファイルに置き、127.0.0.1 で待ち受けます。管理者権限、サービス、ドライバーは使いません。
 ```
 
 英語 (提出に使う):
 
 ```
-rviewer is a Win32 desktop app. It lists and opens files in any local folder the user adds, runs the user's git and ssh commands, reads ~/.ssh and uses ssh-agent to connect over SSH, and opens files in other apps. No admin rights, services or drivers.
+rviewer is a Win32 desktop app. It lists and opens files in any local folder the user adds, runs the user's git and ssh commands, reads ~/.ssh and uses ssh-agent to connect over SSH, and opens files in other apps. If the user adds an MCP resource, it runs the user's Python to place a helper command in the user profile, and listens on 127.0.0.1. No admin rights, services or drivers.
 ```
 
 ## 審査担当者向けの注記 (Notes for certification)
@@ -205,6 +205,15 @@ Without git, an error message is shown in the app. This is expected.
 
 C. SSH (optional)
 This needs your own SSH server. The app asks for a password if one is needed, and keeps it only in memory.
+
+D. MCP (optional; needs Python 3.9 or later: https://www.python.org/)
+Lets Claude Code (an AI coding tool) ask rviewer to open a file. This test does not need Claude Code.
+1. Create the folder C:\demo and save any text as test.md in it.
+2. Press Ctrl+N, select "MCP (Claude Code から開く)", keep "ローカル" (Local), choose C:\demo with "参照...", and click "OK".
+3. The app runs Python to place a command (.local\bin\rv) and a Claude Code skill (.claude\skills\rv) in the user profile, and %APPDATA%\rviewer\rv.json. The status becomes "待ち受け中" (Listening).
+4. In PowerShell, run: python "$env:USERPROFILE\.local\bin\rv" C:\demo\test.md
+   The file opens in the browser.
+The app listens on 127.0.0.1 only while an MCP resource is registered, and refuses requests without its token or outside the chosen folder.
 
 To exit, press Ctrl+Q.
 ```

@@ -53,7 +53,7 @@
 - 作業: `Cargo.toml` を `1.2.0`、マニフェストの `Version` を `1.2.0.0` にし、`cargo update --workspace --offline` を実行する。
 - 完了条件: `Cargo.lock` の差分が 2 つの crate の版だけ。`cargo metadata --locked --no-deps` が成功する。
 
-### S3. STORE.md を直す [ ] 未着手
+### S3. STORE.md を直す [x] 完了
 - 担当: メイン / 依存: S1
 - 作業 1: 最新情報を日英とも 1.2.0 の文に置き換える (前の版は 1.1.1 と書く)。
   - ・「MCP」のリソースを追加しました。Claude Code に「README.md を rviewer で表示して」と依頼すると、そのファイルが画面に開きます。Claude Code が動くコンピューターに、Python 3.9 以上が必要です。
@@ -146,6 +146,7 @@ The app listens on 127.0.0.1 only while an MCP resource is registered, and refus
 ## 進捗ログ
 - 2026-12-31 S1: `main` (`990c88e`) から `release/1.2.0` を作り、計画をコミットした。
 - 2026-12-31 S2: 版を `1.2.0` / `1.2.0.0` にした。`Cargo.lock` の変更は 2 つの crate の版だけ。
+- 2026-12-31 S3: `STORE.md` の最新情報、機能、説明、`runFullTrust` の理由 (384 文字)、審査の注記 (1995 文字) を直した。D の手順は S4 で通す。
 
 ## 改訂履歴
 
